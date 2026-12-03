@@ -12,18 +12,18 @@ router.get('/customer/contracts', amcController.getCustomerContracts);
 // Technician specific
 router.get('/technician/visits', amcController.getTechnicianVisits);
 
-// Admin dashboard/analytics & management
+// Admin/Manager dashboard/analytics & management
 router.get('/dashboard', requireRoles('admin', 'manager'), amcController.getDashboardStats);
-router.get('/contracts', amcController.getContracts);
-router.get('/contracts/:id', amcController.getContractById);
-router.put('/contracts/:id', amcController.updateContract);
+router.get('/contracts', requireRoles('admin', 'manager'), amcController.getContracts);
+router.get('/contracts/:id', requireRoles('admin', 'manager', 'technician', 'client', 'resident', 'association'), amcController.getContractById);
+router.put('/contracts/:id', requireRoles('admin', 'manager'), amcController.updateContract);
 router.delete('/contracts/:id', requireRoles('admin'), amcController.deleteContract);
 
 // Visits scheduling
-router.post('/contracts/:id/schedule', amcController.scheduleVisit);
-router.post('/contracts/:id/reschedule', amcController.rescheduleVisit);
-router.post('/contracts/:id/cancel-visit', amcController.cancelVisit);
-router.post('/contracts/:id/complete-visit', amcController.completeVisit);
-router.post('/contracts/:id/renew', amcController.renewContract);
+router.post('/contracts/:id/schedule', requireRoles('admin', 'manager'), amcController.scheduleVisit);
+router.post('/contracts/:id/reschedule', requireRoles('admin', 'manager'), amcController.rescheduleVisit);
+router.post('/contracts/:id/cancel-visit', requireRoles('admin', 'manager'), amcController.cancelVisit);
+router.post('/contracts/:id/complete-visit', requireRoles('admin', 'manager', 'technician'), amcController.completeVisit);
+router.post('/contracts/:id/renew', requireRoles('admin', 'manager', 'client', 'resident', 'association'), amcController.renewContract);
 
 module.exports = router;

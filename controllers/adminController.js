@@ -146,9 +146,13 @@ async function adminLogin(req, res, next) {
         });
       }
 
+      const jwtSecret = process.env.JWT_SECRET;
+      if (!jwtSecret) {
+        return res.status(500).json({ success: false, message: 'Server JWT configuration error' });
+      }
       const tempToken = jwt.sign(
         { sub: user._id.toString(), type: 'admin_mfa', email: normalizedEmail, reqId },
-        process.env.JWT_SECRET || 'secret',
+        jwtSecret,
         { expiresIn: '10m' }
       );
 
@@ -228,7 +232,11 @@ async function verifyAdminMfa(req, res, next) {
 
     if (tempToken) {
       try {
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET || 'secret');
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret) {
+          return res.status(500).json({ success: false, message: 'Server JWT configuration error' });
+        }
+        const decoded = jwt.verify(tempToken, jwtSecret);
         if (decoded.type !== 'admin_mfa') {
           console.warn(`[Admin MFA-Verify ${reqId}] Invalid token type: ${decoded.type}`);
           return res.status(401).json({ success: false, message: 'Invalid MFA session token' });
@@ -343,7 +351,11 @@ async function resendAdminMfa(req, res, next) {
 
     if (tempToken) {
       try {
-        const decoded = jwt.verify(tempToken, process.env.JWT_SECRET || 'secret');
+        const jwtSecret = process.env.JWT_SECRET;
+        if (!jwtSecret) {
+          return res.status(500).json({ success: false, message: 'Server JWT configuration error' });
+        }
+        const decoded = jwt.verify(tempToken, jwtSecret);
         if (decoded.email) targetEmail = decoded.email;
       } catch (err) {
         console.warn(`[Admin MFA-Resend ${reqId}] Session token invalid/expired: ${err.message}`);

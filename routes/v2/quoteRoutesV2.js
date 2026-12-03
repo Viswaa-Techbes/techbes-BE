@@ -49,28 +49,28 @@ router.get(
 // Customer portal: view quotation details
 router.get(
   '/:id',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.getQuoteDetailsForCustomer
 );
 
 // Download quotation PDF
 router.get(
   '/:id/pdf',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.downloadQuotationPdf
 );
 
 // Customer portal: approve / accept quotation
 router.post(
   '/:id/accept',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.acceptQuote
 );
 
 // Customer portal: decline / reject quotation
 router.post(
   '/:id/reject',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.rejectQuote
 );
 
@@ -91,12 +91,12 @@ router.post(
 // Customer portal: view / download payment invoice & receipt
 router.get(
   '/:id/invoice',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.getQuotationInvoice
 );
 router.get(
   '/:id/invoice/:paymentType',
-  optionalAuthenticate,
+  authenticate,
   quoteControllerV2.getQuotationInvoice
 );
 

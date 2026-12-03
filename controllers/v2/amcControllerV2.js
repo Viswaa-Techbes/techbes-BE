@@ -82,6 +82,14 @@ exports.renewContract = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Contract not found' });
     }
 
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
+
+    if (!['admin', 'manager'].includes(req.user.role) && contract.customerId?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to renew this contract' });
+    }
+
     const { amcPlan } = req.body;
     const plan = amcPlan || contract.amcPlan;
     
@@ -230,6 +238,15 @@ exports.getContractById = async (req, res, next) => {
     if (!contract) {
       return res.status(404).json({ success: false, message: 'Contract not found' });
     }
+
+    const customerIdStr = contract.customerId?._id?.toString() || contract.customerId?.toString();
+    const engineerIdStr = contract.assignedEngineer?._id?.toString() || contract.assignedEngineer?.toString();
+    if (['client', 'resident', 'association'].includes(req.user.role) && customerIdStr !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to this contract' });
+    }
+    if (req.user.role === 'technician' && engineerIdStr !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
     res.json({ success: true, data: contract });
   } catch (err) {
     next(err);
@@ -244,6 +261,14 @@ exports.updateContract = async (req, res, next) => {
     const contract = await AmcContract.findById(req.params.id);
     if (!contract) {
       return res.status(404).json({ success: false, message: 'Contract not found' });
+    }
+
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
+
+    if (!['admin', 'manager'].includes(req.user.role) && contract.customerId?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to renew this contract' });
     }
 
     const previousEngineer = contract.assignedEngineer?.toString();
@@ -322,6 +347,14 @@ exports.scheduleVisit = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Contract not found' });
     }
 
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
+
+    if (!['admin', 'manager'].includes(req.user.role) && contract.customerId?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to renew this contract' });
+    }
+
     contract.visits.push({
       visitDate: new Date(visitDate),
       status: 'Scheduled',
@@ -358,6 +391,14 @@ exports.rescheduleVisit = async (req, res, next) => {
     const contract = await AmcContract.findById(req.params.id);
     if (!contract) {
       return res.status(404).json({ success: false, message: 'Contract not found' });
+    }
+
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
+
+    if (!['admin', 'manager'].includes(req.user.role) && contract.customerId?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to renew this contract' });
     }
 
     const visit = contract.visits.id(visitId);
@@ -411,6 +452,14 @@ exports.cancelVisit = async (req, res, next) => {
       return res.status(404).json({ success: false, message: 'Contract not found' });
     }
 
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
+    }
+
+    if (!['admin', 'manager'].includes(req.user.role) && contract.customerId?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied to renew this contract' });
+    }
+
     const visit = contract.visits.id(visitId);
     if (!visit) {
       return res.status(404).json({ success: false, message: 'Visit not found' });
@@ -445,6 +494,10 @@ exports.completeVisit = async (req, res, next) => {
     const contract = await AmcContract.findById(req.params.id);
     if (!contract) {
       return res.status(404).json({ success: false, message: 'Contract not found' });
+    }
+
+    if (req.user.role === 'technician' && contract.assignedEngineer?.toString() !== req.user.id) {
+      return res.status(403).json({ success: false, message: 'Access denied: contract is not assigned to you' });
     }
 
     const visit = contract.visits.id(visitId);
