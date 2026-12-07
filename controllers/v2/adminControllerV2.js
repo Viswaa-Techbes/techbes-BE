@@ -1014,18 +1014,21 @@ async function createUser(req, res, next) {
       `0${normalizedMobile}`,
     ];
 
-    const existingUser = await User.findOne({
-      $or: [
-        { mobileNumber: { $in: mobileVariants } },
-        { phone: { $in: mobileVariants } },
-      ],
-    }).select('+password');
+    const existingUser = req.body.kycId
+      ? await User.findById(req.body.kycId).select('+password')
+      : await User.findOne({
+          $or: [
+            { mobileNumber: { $in: mobileVariants } },
+            { phone: { $in: mobileVariants } },
+          ],
+        }).select('+password');
 
     if (existingUser) {
+      const isLinkingKyc = Boolean(req.body.kycId && existingUser._id.toString() === String(req.body.kycId));
       const isStaff = ['technician', 'manager', 'admin'].includes(existingUser.role);
       const isActiveStaff = isStaff && existingUser.isDeleted !== true && existingUser.employeeStatus !== 'Inactive';
 
-      if (isActiveStaff) {
+      if (isActiveStaff && !isLinkingKyc) {
         return res.status(400).json({
           success: false,
           message: 'MobileNumber already registered or in use.',
@@ -1074,6 +1077,8 @@ async function createUser(req, res, next) {
           : String(req.body.skills).split(',').map((s) => s.trim()).filter(Boolean);
       }
       if (req.body.joiningDate) existingUser.joiningDate = new Date(req.body.joiningDate);
+      existingUser.isApproved = req.body.isApproved !== undefined ? Boolean(req.body.isApproved) : true;
+      existingUser.createdByAdmin = true;
 
       // Ensure employeeId and employeeCode exist for staff roles
       if (['technician', 'manager', 'admin'].includes(safeRole)) {
@@ -1135,6 +1140,8 @@ async function createUser(req, res, next) {
       role: safeRole,
       userType: 'member',
       employeeStatus: req.body.employeeStatus || 'Active',
+      isApproved: req.body.isApproved !== undefined ? Boolean(req.body.isApproved) : true,
+      createdByAdmin: true,
       isDeleted: false,
     };
 
@@ -1145,7 +1152,30 @@ async function createUser(req, res, next) {
       userData.skills = userData.skills.split(',').map((s) => s.trim()).filter(Boolean);
     }
 
+    let linkedKycApp = null;
+    if (req.body.kycId) {
+      const KycApplication = mongoose.models.KycApplication || require('../../models/KycApplication');
+      linkedKycApp = await KycApplication.findById(req.body.kycId);
+      if (linkedKycApp) {
+        userData.kycStatus = 'Approved';
+        userData.kycDocuments = linkedKycApp.kycDocuments;
+        userData.profilePhoto = linkedKycApp.kycDocuments?.selfie?.url || '';
+        userData.kycDetails = {
+          aadhaarNumber: linkedKycApp.aadhaarNumber || '',
+          aadhaarImageFront: linkedKycApp.kycDocuments?.aadhaarFront?.url || '',
+          aadhaarImageBack: linkedKycApp.kycDocuments?.aadhaarBack?.url || '',
+          panNumber: linkedKycApp.panNumber || '',
+          panImage: linkedKycApp.kycDocuments?.panCard?.url || '',
+          signatureImage: linkedKycApp.kycDocuments?.signature?.url || '',
+        };
+      }
+    }
+
     const user = await User.create(userData);
+    if (linkedKycApp) {
+      linkedKycApp.linkedUserId = user._id;
+      await linkedKycApp.save();
+    }
 
     await recordAudit({
       actorId: req.user?.id,
@@ -2100,6 +2130,15 @@ async function getExpenses(req, res, next) {
         bookingNumber: e.jobId?.bookingNumber || '',
         jobTitle: e.jobId?.title || '',
         customerName: e.jobId?.customerName || '',
+        tripId: e.tripId || null,
+        startKm: e.startKm ?? null,
+        endKm: e.endKm ?? null,
+        totalKm: e.totalKm ?? null,
+        ratePerKm: e.ratePerKm ?? null,
+        startMeterPhotoUrl: e.startMeterPhotoUrl || '',
+        endMeterPhotoUrl: e.endMeterPhotoUrl || '',
+        fromLocation: e.fromLocation || '',
+        toLocation: e.toLocation || '',
       })),
     });
   } catch (err) {
@@ -2202,6 +2241,313 @@ async function rejectExpense(req, res, next) {
   }
 }
 
+async function getSettings(req, res, next) {
+  try {
+    const SystemSetting = mongoose.models.SystemSetting || require('../../models/SystemSetting');
+    const travelRatePerKm = await SystemSetting.getTravelRatePerKm();
+    return res.json({
+      success: true,
+      data: { travelRatePerKm },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateSettings(req, res, next) {
+  try {
+    const SystemSetting = mongoose.models.SystemSetting || require('../../models/SystemSetting');
+    const rawRate = req.body?.travelRatePerKm;
+    const rate = Number(rawRate);
+    if (Number.isNaN(rate) || rate < 0 || rate > 500) {
+      return res.status(400).json({ success: false, message: 'travelRatePerKm must be between 0 and 500' });
+    }
+    const doc = await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      { travelRatePerKm: rate, updatedBy: req.user?.id || null },
+      { upsert: true, new: true }
+    );
+    return res.json({
+      success: true,
+      message: `Travel allowance rate updated to ₹${rate}/km`,
+      data: { travelRatePerKm: doc.travelRatePerKm },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function approveEmployee(req, res, next) {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user || user.isDeleted) {
+      return res.status(404).json({ success: false, message: 'Employee not found' });
+    }
+
+    const nextApproved = req.body?.isApproved !== undefined
+      ? Boolean(req.body.isApproved)
+      : !user.isApproved;
+
+    user.isApproved = nextApproved;
+    if (nextApproved) {
+      user.isActive = true;
+      user.employeeStatus = 'Active';
+      user.createdByAdmin = true;
+      user.userType = 'member';
+      if (['technician', 'manager', 'admin'].includes(user.role)) {
+        if (!user.employeeId) {
+          const ts = Math.floor(Date.now() / 1000);
+          const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+          user.employeeId = `EMP-${ts}-${rand}`;
+        }
+        if (!user.employeeCode) {
+          const randNum = Math.floor(1000 + Math.random() * 9000);
+          const prefix = user.role === 'manager' ? 'MGR' : 'TECH';
+          user.employeeCode = `${prefix}-${randNum}`;
+        }
+      }
+    } else {
+      user.sessionActive = false;
+      user.isOnline = false;
+    }
+    await user.save();
+
+    await recordAudit({
+      actorId: req.user?.id,
+      actorEmail: req.user?.email,
+      actorRole: req.user?.role,
+      action: nextApproved ? 'approve_employee_v2' : 'revoke_employee_approval_v2',
+      entityType: 'user',
+      entityId: user._id.toString(),
+      ip: req.ip || '',
+      userAgent: req.headers['user-agent'] || '',
+      details: {
+        role: user.role,
+        name: user.name,
+        mobileNumber: user.mobileNumber,
+        isApproved: nextApproved,
+      },
+    });
+
+    return res.json({
+      success: true,
+      message: nextApproved ? 'Employee account approved' : 'Employee account approval revoked',
+      data: user.toSafeObject(),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateManagerPermissions(req, res, next) {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user || user.isDeleted) {
+      return res.status(404).json({ success: false, message: 'Employee not found' });
+    }
+    const perms = req.body?.managerPermissions || req.body || {};
+    user.managerPermissions = {
+      canAssignJobs: perms.canAssignJobs !== undefined ? Boolean(perms.canAssignJobs) : (user.managerPermissions?.canAssignJobs !== false),
+      canVerifyWork: perms.canVerifyWork !== undefined ? Boolean(perms.canVerifyWork) : (user.managerPermissions?.canVerifyWork !== false),
+      canViewAttendance: perms.canViewAttendance !== undefined ? Boolean(perms.canViewAttendance) : (user.managerPermissions?.canViewAttendance !== false),
+      canApproveExpenses: perms.canApproveExpenses !== undefined ? Boolean(perms.canApproveExpenses) : (user.managerPermissions?.canApproveExpenses !== false),
+      canManageQuotes: perms.canManageQuotes !== undefined ? Boolean(perms.canManageQuotes) : Boolean(user.managerPermissions?.canManageQuotes),
+    };
+    await user.save();
+    return res.json({
+      success: true,
+      message: 'Manager permissions updated successfully',
+      data: user.toSafeObject(),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getUnregisteredApprovedKyc(req, res, next) {
+  try {
+    const KycApplication = mongoose.models.KycApplication || require('../../models/KycApplication');
+    const [candidates, kycApps] = await Promise.all([
+      User.find({
+        kycStatus: 'Approved',
+        isDeleted: { $ne: true },
+        $or: [
+          { employeeCode: { $in: [null, ''] } },
+          { employeeCode: { $exists: false } },
+          { createdByAdmin: { $ne: true } },
+          { isApproved: { $ne: true } },
+          { role: 'client' },
+        ],
+      })
+        .select('name mobileNumber phone email address pincode specialty serviceCategories skills kycStatus profilePhoto')
+        .sort({ updatedAt: -1 })
+        .lean(),
+      KycApplication.find({ status: 'approved', linkedUserId: null }).sort({ updatedAt: -1 }).lean(),
+    ]);
+
+    const mappedApps = kycApps.map((a) => ({
+      kycId: a._id.toString(),
+      id: a._id.toString(),
+      fullName: a.fullName || '',
+      mobileNumber: a.mobileNumber || '',
+      email: a.email || '',
+      address: a.address || '',
+      pincode: a.pincode || '',
+      specialty: a.specialty || (Array.isArray(a.skills) && a.skills[0]) || '',
+      skills: Array.isArray(a.skills) ? a.skills : [],
+    }));
+
+    const mappedUsers = candidates.map((c) => ({
+      kycId: c._id.toString(),
+      id: c._id.toString(),
+      fullName: c.name || '',
+      mobileNumber: c.mobileNumber || c.phone || '',
+      email: c.email || '',
+      address: c.address || '',
+      pincode: c.pincode || '',
+      specialty: c.specialty || (Array.isArray(c.serviceCategories) && c.serviceCategories[0]) || '',
+      skills: Array.isArray(c.skills) ? c.skills : [],
+    }));
+
+    return res.json({ success: true, data: [...mappedApps, ...mappedUsers] });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getPenalties(req, res, next) {
+  try {
+    const Penalty = mongoose.models.Penalty || require('../../models/Penalty');
+    const records = await Penalty.find({})
+      .sort({ penaltyDate: -1, createdAt: -1 })
+      .populate('technicianId', 'name mobileNumber phone')
+      .populate('jobId', 'bookingNumber customerName title')
+      .lean();
+
+    const mapped = records.map((p) => ({
+      _id: p._id,
+      id: p._id,
+      technicianId: p.technicianId?._id || p.technicianId || null,
+      technicianName: p.technicianId?.name || 'Unknown Tech',
+      technicianPhone: p.technicianId?.mobileNumber || p.technicianId?.phone || '',
+      jobId: p.jobId?._id || p.jobId || null,
+      bookingNumber: p.jobId?.bookingNumber || '—',
+      customerName: p.jobId?.customerName || '—',
+      reason: p.reason,
+      amount: Number(p.amount) || 0,
+      status: p.status || 'pending',
+      penaltyDate: p.penaltyDate || p.createdAt,
+      createdAt: p.createdAt,
+    }));
+
+    const stats = {
+      totalPenalties: mapped.length,
+      pendingPenalties: mapped.filter((r) => r.status === 'pending').length,
+      totalPenaltyAmount: mapped.reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
+    };
+
+    return res.json({
+      success: true,
+      data: mapped,
+      stats,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function createPenalty(req, res, next) {
+  try {
+    const Penalty = mongoose.models.Penalty || require('../../models/Penalty');
+    const { technicianId, jobId, reason, amount } = req.body;
+
+    if (!technicianId) {
+      return res.status(400).json({ success: false, message: 'Technician is required' });
+    }
+    if (!reason || !String(reason).trim()) {
+      return res.status(400).json({ success: false, message: 'Penalty reason is required' });
+    }
+    const numAmount = Number(amount);
+    if (Number.isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Valid positive penalty amount is required' });
+    }
+
+    const tech = await User.findById(technicianId).select('_id name');
+    if (!tech) {
+      return res.status(404).json({ success: false, message: 'Technician not found' });
+    }
+
+    const penalty = await Penalty.create({
+      technicianId,
+      jobId: jobId || null,
+      reason: String(reason).trim(),
+      amount: numAmount,
+      status: 'pending',
+      issuedBy: req.user?.id || null,
+      penaltyDate: new Date(),
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Penalty issued successfully',
+      data: penalty,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updatePenalty(req, res, next) {
+  try {
+    const Penalty = mongoose.models.Penalty || require('../../models/Penalty');
+    const { id } = req.params;
+    const { status, reason, amount } = req.body;
+
+    const update = {};
+    if (status) {
+      if (!['pending', 'deducted', 'waived'].includes(status)) {
+        return res.status(400).json({ success: false, message: 'Invalid penalty status' });
+      }
+      update.status = status;
+      if (status !== 'pending') {
+        update.resolvedBy = req.user?.id || null;
+        update.resolvedAt = new Date();
+      }
+    }
+    if (reason !== undefined) update.reason = String(reason).trim();
+    if (amount !== undefined && !Number.isNaN(Number(amount))) update.amount = Number(amount);
+
+    const updated = await Penalty.findByIdAndUpdate(id, update, { new: true })
+      .populate('technicianId', 'name mobileNumber phone')
+      .populate('jobId', 'bookingNumber customerName title');
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Penalty record not found' });
+    }
+
+    return res.json({
+      success: true,
+      message: `Penalty updated to ${updated.status}`,
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function deletePenalty(req, res, next) {
+  try {
+    const Penalty = mongoose.models.Penalty || require('../../models/Penalty');
+    const deleted = await Penalty.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: 'Penalty record not found' });
+    }
+    return res.json({ success: true, message: 'Penalty record deleted' });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getBookings,
   getServiceRequests,
@@ -2246,4 +2592,13 @@ module.exports = {
   getExpenses,
   approveExpense,
   rejectExpense,
+  approveEmployee,
+  getSettings,
+  updateSettings,
+  getPenalties,
+  createPenalty,
+  updatePenalty,
+  deletePenalty,
+  getUnregisteredApprovedKyc,
+  updateManagerPermissions,
 };

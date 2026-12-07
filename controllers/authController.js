@@ -45,8 +45,10 @@ async function login(req, res, next) {
 
     const { token, user } = await authService.loginUser(identifier, password);
     
-    // Auto-mark attendance on login
-    await markAttendance(user._id || user.id);
+    // Auto-mark attendance on login only for approved staff
+    if (user.isApproved) {
+      await markAttendance(user._id || user.id);
+    }
 
     return res.json({
       success: true,
@@ -55,7 +57,12 @@ async function login(req, res, next) {
       data: { token, user },
     });
   } catch (err) {
-    res.status(401).json({ success: false, message: err.message });
+    const statusCode = err.statusCode || 401;
+    res.status(statusCode).json({
+      success: false,
+      ...(err.code ? { code: err.code } : {}),
+      message: err.message,
+    });
   }
 }
 
@@ -299,6 +306,14 @@ async function verifyOtp(req, res) {
         isNewUser = true;
       }
 
+      if (['technician', 'manager'].includes(user.role) && !user.isApproved) {
+        return res.status(403).json({
+          success: false,
+          code: 'APPROVAL_REQUIRED',
+          message: 'Approval Required: Your account is pending Admin verification.',
+        });
+      }
+
       const { signToken } = require('../utils/jwt');
       const token = signToken(user._id, user.role);
 
@@ -402,7 +417,15 @@ async function verifyOtp(req, res) {
           isNewUser = true;
         }
 
-        const { signToken } = require('../utils/jwt');
+        if (['technician', 'manager'].includes(user.role) && !user.isApproved) {
+        return res.status(403).json({
+          success: false,
+          code: 'APPROVAL_REQUIRED',
+          message: 'Approval Required: Your account is pending Admin verification.',
+        });
+      }
+
+      const { signToken } = require('../utils/jwt');
         const token = signToken(user._id, user.role);
 
         user.isOnline = true;

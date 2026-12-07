@@ -17,7 +17,7 @@ router.use(authenticate);
 
 // ─── Technician Routes ────────────────────────────────────────────────────────
 router.get('/me', requireRoles('technician', 'manager', 'admin'), controller.getMyKyc);
-router.put('/submit', requireRoles('technician'), controller.submitKyc);
+router.put('/submit', requireRoles('technician', 'manager'), controller.submitKyc);
 
 // ─── Admin/Manager Routes ─────────────────────────────────────────────────────
 router.get('/admin/all', requireRoles('admin', 'manager'), controller.getAllKyc);
