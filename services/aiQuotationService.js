@@ -238,8 +238,8 @@ async function callGemini({ apiKey, model, systemPrompt, historyMessages }) {
       }),
     });
 
-    if (resp.status === 404 && modelId !== fallbackChain[fallbackChain.length - 1]) {
-      console.warn(`[aiQuotationService] Gemini model ${modelId} returned 404, retrying next fallback...`);
+    if ((resp.status === 404 || resp.status === 503 || resp.status === 429) && modelId !== fallbackChain[fallbackChain.length - 1]) {
+      console.warn(`[aiQuotationService] Gemini model ${modelId} returned HTTP ${resp.status}, retrying next fallback...`);
       continue;
     }
 
