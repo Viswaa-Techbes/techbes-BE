@@ -8,5 +8,6 @@ router.use(authenticate);
 
 router.post('/accept/:id', requireRoles('technician'), jobControllerV2.acceptJob);
 router.post('/upload-work/:id', requireRoles('technician'), jobControllerV2.uploadWork);
+router.post('/:id/complete', requireRoles('technician', 'manager', 'admin'), jobControllerV2.completeJob);
 
 module.exports = router;

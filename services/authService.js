@@ -4,6 +4,7 @@ const { signToken } = require('../utils/jwt');
 async function loginUser(identifier, password) {
   const rawIdentifier = String(identifier || '').trim();
   const normalizedLower = rawIdentifier.toLowerCase();
+  const escapedLower = normalizedLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   
   // Clean phone digits for robust matching (+91, spaces, dashes)
   const digitsOnly = rawIdentifier.replace(/\D/g, '');
@@ -17,6 +18,7 @@ async function loginUser(identifier, password) {
     { mobileNumber: rawIdentifier },
     { phone: rawIdentifier },
     { email: normalizedLower },
+    ...(escapedLower ? [{ email: new RegExp(`^\\s*${escapedLower}\\s*$`, 'i') }] : []),
     { employeeId: rawIdentifier },
     { employeeCode: rawIdentifier },
     { employeeId: rawIdentifier.toUpperCase() },
@@ -53,6 +55,9 @@ async function loginUser(identifier, password) {
   user.isOnline = true;
   user.sessionActive = true;
   user.lastSeen = new Date();
+  if (user.role === 'technician' && user.availabilityStatus !== 'BUSY') {
+    user.availabilityStatus = 'ONLINE';
+  }
   await user.save();
 
   return { token, user: user.toSafeObject() };

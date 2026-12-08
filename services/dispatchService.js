@@ -578,20 +578,53 @@ async function rejectJobRequest(jobId, technicianId, reason = '', io = null) {
   return { success: true };
 }
 
-// ─── OVERRIDE ASSIGNMENT (Admin) ──────────────────────────────────────────────
-async function adminOverrideAssignment(jobId, technicianId, adminId, io = null, dispatchNote = '') {
+// ─── OVERRIDE / MULTI-TECH ASSIGNMENT (Admin) ────────────────────────────────
+async function adminAssignTechnicians(jobId, technicianIds = [], leadTechnicianId = null, adminId = null, io = null, dispatchNote = '') {
+  const uniqueIds = Array.from(
+    new Set((Array.isArray(technicianIds) ? technicianIds : [technicianIds]).filter(Boolean).map(String))
+  );
+  if (uniqueIds.length === 0) {
+    throw new Error('At least one technicianId is required');
+  }
+
   const job = await Job.findById(jobId);
   if (!job) throw new Error('Job not found');
 
-  const tech = await User.findOne({ _id: technicianId, role: 'technician' });
-  if (!tech) throw new Error('Technician not found');
+  const techs = await User.find({ _id: { $in: uniqueIds }, role: 'technician' })
+    .select('_id name employeeCode employeeId')
+    .lean();
+  if (!techs.length) throw new Error('No valid technicians found');
 
-  // Release previous technician if any
-  if (job.assignedTechnician && job.assignedTechnician.toString() !== technicianId.toString()) {
-    const prevTechId = job.assignedTechnician.toString();
-    await User.findByIdAndUpdate(job.assignedTechnician, {
-      availabilityStatus: 'ONLINE',
-      activeJobId: null,
+  const techMap = new Map(techs.map((t) => [String(t._id), t]));
+  const orderedTechs = uniqueIds.map((id) => techMap.get(id)).filter(Boolean);
+  if (!orderedTechs.length) throw new Error('No valid technicians found');
+
+  const resolvedLeadId =
+    leadTechnicianId && techMap.has(String(leadTechnicianId))
+      ? String(leadTechnicianId)
+      : String(orderedTechs[0]._id);
+  const leadTech = techMap.get(resolvedLeadId);
+
+  // Release previously assigned technicians who are no longer on this job
+  const { getAssignedTechnicianIds, ACTIVE_JOB_STATUSES } = require('../utils/jobTeamHelper');
+  const prevIds = getAssignedTechnicianIds(job);
+  const removedIds = prevIds.filter((id) => !techMap.has(id));
+  for (const prevTechId of removedIds) {
+    const otherActive = await Job.findOne({
+      _id: { $ne: job._id },
+      status: { $in: ACTIVE_JOB_STATUSES },
+      $or: [
+        { assignedTechnician: prevTechId },
+        { leadTechnicianId: prevTechId },
+        { 'assignedTechnicians.technicianId': prevTechId },
+      ],
+    })
+      .select('_id')
+      .lean();
+
+    await User.findByIdAndUpdate(prevTechId, {
+      availabilityStatus: otherActive ? 'BUSY' : 'ONLINE',
+      activeJobId: otherActive ? otherActive._id : null,
     });
     if (io) {
       io.to(prevTechId).emit('bookingUnassigned', {
@@ -606,28 +639,36 @@ async function adminOverrideAssignment(jobId, technicianId, adminId, io = null, 
     }
   }
 
-  job.assignedTechnician = technicianId;
+  job.assignedTechnician = resolvedLeadId;
+  job.technicianId = resolvedLeadId;
+  job.leadTechnicianId = resolvedLeadId;
+  job.assignedTechnicians = orderedTechs.map((t) => ({
+    technicianId: t._id,
+    name: t.name || '',
+    employeeCode: t.employeeCode || t.employeeId || '',
+    role: String(t._id) === resolvedLeadId ? 'lead' : 'member',
+  }));
   job.assignedManager = adminId;
   job.assignmentMethod = 'MANUAL';
   job.assignmentTime = new Date();
   job.dispatchStatus = 'assigned';
   job.status = 'assigned';
-  job.technicianId = technicianId;
-  if (dispatchNote && typeof dispatchNote === 'string') {
+
+  const teamSummary = orderedTechs.length > 1 ? ` (Team of ${orderedTechs.length}, Lead: ${leadTech.name})` : '';
+  if (dispatchNote && typeof dispatchNote === 'string' && dispatchNote.trim()) {
     job.dispatchNote = dispatchNote.trim();
-    job._statusNote = `Assigned by Admin: ${job.dispatchNote}`;
+    job._statusNote = `Assigned by Admin${teamSummary}: ${job.dispatchNote}`;
   } else {
-    job._statusNote = 'Assigned by Admin';
+    job._statusNote = `Assigned by Admin${teamSummary}`;
   }
   job._statusChangedBy = adminId;
   await job.save();
 
-  await User.findByIdAndUpdate(technicianId, {
-    availabilityStatus: 'BUSY',
-    activeJobId: jobId,
-  });
+  await User.updateMany(
+    { _id: { $in: orderedTechs.map((t) => t._id) } },
+    { availabilityStatus: 'BUSY', activeJobId: jobId }
+  );
 
-  // Notify technician via Socket
   const notificationPayload = {
     jobId: job._id.toString(),
     id: job._id.toString(),
@@ -640,43 +681,60 @@ async function adminOverrideAssignment(jobId, technicianId, adminId, io = null, 
     date: job.bookingDate || job.date || '',
     timeSlot: job.timeSlot || '',
     address: job.location || job.address || '',
+    leadTechnicianId: resolvedLeadId,
+    assignedTechnicians: job.assignedTechnicians,
   };
 
   if (io) {
-    io.to(technicianId.toString()).emit('bookingAssigned', notificationPayload);
-    io.to(technicianId.toString()).emit('jobStatusUpdated', {
-      jobId: job._id.toString(),
-      status: 'assigned',
-      job: job.toObject ? job.toObject() : job,
-      dispatchNote: job.dispatchNote || '',
-    });
-    // Broadcast real-time update to admin room
+    for (const t of orderedTechs) {
+      const tid = String(t._id);
+      io.to(tid).emit('bookingAssigned', {
+        ...notificationPayload,
+        teamRole: tid === resolvedLeadId ? 'lead' : 'member',
+      });
+      io.to(tid).emit('jobStatusUpdated', {
+        jobId: job._id.toString(),
+        status: 'assigned',
+        job: job.toObject ? job.toObject() : job,
+        dispatchNote: job.dispatchNote || '',
+      });
+    }
     io.to('admin_room').emit('bookingStatusUpdated', {
       jobId: job._id.toString(),
       bookingId: job._id.toString(),
       status: 'assigned',
-      technicianId: technicianId.toString(),
-      technicianName: tech.name,
+      technicianId: resolvedLeadId,
+      technicianName: leadTech.name,
+      assignedTechnicians: job.assignedTechnicians,
       dispatchNote: job.dispatchNote || '',
       updatedBy: 'admin',
       updatedAt: new Date(),
     });
   }
 
-  const pushBody = job.dispatchNote 
-    ? `Admin assigned you to: ${job.serviceName || job.title}. Note: ${job.dispatchNote}`
-    : `Admin assigned you to: ${job.serviceName || job.title} on ${job.bookingDate || 'TBD'}`;
-
-  await notificationService.createNotification(
-    technicianId,
-    '📋 Job Assigned by Admin',
-    pushBody,
-    'job_assigned_tech',
-    io,
-    { jobId: jobId.toString(), serviceName: job.serviceName || job.title, dispatchNote: job.dispatchNote || '' }
+  await Promise.allSettled(
+    orderedTechs.map((t) => {
+      const isLead = String(t._id) === resolvedLeadId;
+      const roleTag = orderedTechs.length > 1 ? (isLead ? ' [Lead Technician]' : ' [Team Member]') : '';
+      const pushBody = job.dispatchNote
+        ? `Admin assigned you${roleTag} to: ${job.serviceName || job.title}. Note: ${job.dispatchNote}`
+        : `Admin assigned you${roleTag} to: ${job.serviceName || job.title} on ${job.bookingDate || 'TBD'}`;
+      return notificationService.createNotification(
+        t._id,
+        `📋 Job Assigned by Admin${roleTag}`,
+        pushBody,
+        'job_assigned_tech',
+        io,
+        { jobId: jobId.toString(), serviceName: job.serviceName || job.title, dispatchNote: job.dispatchNote || '', teamRole: isLead ? 'lead' : 'member' }
+      );
+    })
   );
 
   return job;
+}
+
+async function adminOverrideAssignment(jobId, technicianId, adminId, io = null, dispatchNote = '') {
+  return adminAssignTechnicians(jobId, [technicianId], technicianId, adminId, io, dispatchNote);
 }
 
 // ─── TECHNICIAN CANCELS JOB (after accepting) ─────────────────────────────────
@@ -829,6 +887,7 @@ module.exports = {
   acceptJobRequest,
   rejectJobRequest,
   adminOverrideAssignment,
+  adminAssignTechnicians,
   technicianCancelJob,
   getDispatchStatus,
   findEligibleTechnicians,

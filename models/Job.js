@@ -48,6 +48,24 @@ const jobSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    leadTechnicianId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    assignedTechnicians: [
+      {
+        technicianId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'User',
+          required: true,
+        },
+        name: { type: String, default: '', trim: true },
+        employeeCode: { type: String, default: '', trim: true },
+        role: { type: String, enum: ['lead', 'member'], default: 'member' },
+        _id: false,
+      },
+    ],
     assignedManager: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -80,6 +98,11 @@ const jobSchema = new mongoose.Schema(
     customerPhone: {
       type: String,
       default: '',
+    },
+    customerEmail: {
+      type: String,
+      default: '',
+      trim: true,
     },
     scheduledTime: {
       type: String,
@@ -135,6 +158,15 @@ const jobSchema = new mongoose.Schema(
     isAdminCreated: {
       type: Boolean,
       default: false,
+    },
+    bookingSource: {
+      type: String,
+      enum: ['customer_portal', 'admin'],
+      default: 'customer_portal',
+    },
+    requiresCustomerPortalOtp: {
+      type: Boolean,
+      default: true,
     },
     v2Metadata: {
       type: Map,
@@ -431,6 +463,14 @@ const jobSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    startOtp: {
+      type: String,
+      default: '',
+    },
+    completionOtp: {
+      type: String,
+      default: '',
+    },
     adminVerified: {
       type: Boolean,
       default: false,
@@ -504,6 +544,18 @@ jobSchema.pre('validate', async function(next) {
   
   // Synchronize Booking Collection schema fields
   this.bookingId = this.bookingNumber;
+  if (this.isAdminCreated === true && !this.isModified('bookingSource')) {
+    this.bookingSource = 'admin';
+    if (!this.isModified('requiresCustomerPortalOtp')) {
+      this.requiresCustomerPortalOtp = false;
+    }
+  }
+  if (this.bookingSource === 'admin' && !this.isModified('requiresCustomerPortalOtp')) {
+    this.requiresCustomerPortalOtp = false;
+  }
+  if (this.leadTechnicianId && !this.assignedTechnician) {
+    this.assignedTechnician = this.leadTechnicianId;
+  }
   if (this.client) this.userId = this.client;
   if (this.assignedTechnician) this.technicianId = this.assignedTechnician;
   if (this.bookingDate) this.scheduledDate = this.bookingDate;
@@ -548,6 +600,8 @@ jobSchema.pre('validate', async function(next) {
 });
 
 jobSchema.index({ assignedTechnician: 1, status: 1 });
+jobSchema.index({ 'assignedTechnicians.technicianId': 1, status: 1 });
+jobSchema.index({ leadTechnicianId: 1, status: 1 });
 jobSchema.index({ assignedManager: 1, createdAt: -1 });
 jobSchema.index({ 'cctvDetails.category.slug': 1, 'cctvDetails.subcategory.slug': 1 });
 jobSchema.index({ 'cctvDetails.cameraType.slug': 1, status: 1, paymentStatus: 1 });
@@ -596,8 +650,24 @@ async function triggerStartJobOtp(jobId, clientId, technicianId) {
       expiresAt,
     });
 
+    // Persist startOtp directly on Job document for customer dashboard visibility
+    await mongoose.model('Job').findByIdAndUpdate(jobId, { startOtp: otp });
+
     // Notify Customer
     const io = global._socketIo || null;
+    if (io) {
+      io.to(clientId.toString()).emit('otpGenerated', {
+        jobId: jobId.toString(),
+        bookingId: jobId.toString(),
+        startOtp: otp,
+        type: 'start_job',
+      });
+      io.to(clientId.toString()).emit('bookingStatusUpdated', {
+        jobId: jobId.toString(),
+        bookingId: jobId.toString(),
+        startOtp: otp,
+      });
+    }
 
     const message = `Your technician has arrived. Share this OTP with the technician to start the job. OTP: ${otp}`;
     const title = 'Your technician has arrived';

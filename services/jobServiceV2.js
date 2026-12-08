@@ -251,7 +251,14 @@ async function assignBookingV2(jobId, technicianId, managerId) {
 }
 
 async function acceptJobV2(jobId, technicianId) {
-  const job = await Job.findOne({ _id: jobId, assignedTechnician: technicianId });
+  const job = await Job.findOne({
+    _id: jobId,
+    $or: [
+      { assignedTechnician: technicianId },
+      { leadTechnicianId: technicianId },
+      { 'assignedTechnicians.technicianId': technicianId },
+    ],
+  });
   if (!job) throw new Error('Job not found or not assigned to you');
 
   job.status = 'in_progress';

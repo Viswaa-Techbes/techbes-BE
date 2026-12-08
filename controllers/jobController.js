@@ -2,6 +2,13 @@ const mongoose = require('mongoose');
 const jobService = require('../services/jobService');
 const Job = require('../models/Job');
 const notificationService = require('../services/notificationService');
+const {
+  shouldSkipCustomerPortalOtp,
+  isTechnicianOnJob,
+  isLeadTechnician,
+  releaseTechniciansOnCompletion,
+  emitToJobTechnicians,
+} = require('../utils/jobTeamHelper');
 
 async function listJobs(req, res, next) {
   try {
@@ -12,7 +19,11 @@ async function listJobs(req, res, next) {
     if (role === 'manager') {
       query.assignedManager = id;
     } else if (role === 'technician') {
-      query.assignedTechnician = id;
+      query.$or = [
+        { assignedTechnician: id },
+        { leadTechnicianId: id },
+        { 'assignedTechnicians.technicianId': id },
+      ];
     }
     
     if (status) {
@@ -54,7 +65,7 @@ async function getJobDetails(req, res, next) {
     if (req.user.role === 'manager' && job.assignedManager && job.assignedManager.toString() !== req.user.id) {
         return res.status(403).json({ success: false, message: 'Access denied' });
     }
-    if (req.user.role === 'technician' && job.assignedTechnician && job.assignedTechnician._id.toString() !== req.user.id) {
+    if (req.user.role === 'technician' && !isTechnicianOnJob(job, req.user.id)) {
         return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
@@ -155,7 +166,7 @@ async function updateJobStatus(req, res, next) {
 
     // Authorization & Rules
     if (req.user.role === 'technician') {
-        if (job.assignedTechnician?.toString() !== req.user.id) {
+        if (!isTechnicianOnJob(job, req.user.id)) {
             return res.status(403).json({ success: false, message: 'Not assigned to this job' });
         }
         
@@ -197,6 +208,12 @@ async function updateJobStatus(req, res, next) {
     }
 
     if (status === 'completed' && req.user.role === 'technician') {
+      if (!isLeadTechnician(job, req.user.id)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Lead Technician has authority to complete and close this job.',
+        });
+      }
       const ServiceWorksheet = require('../models/ServiceWorksheet');
       const worksheet = await ServiceWorksheet.findOne({ jobId });
       if (!worksheet) {
@@ -210,6 +227,9 @@ async function updateJobStatus(req, res, next) {
       }
       if (!worksheet.afterPhotos || worksheet.afterPhotos.length === 0) {
         return res.status(400).json({ success: false, message: 'Validation failed: Minimum 1 after photo must be uploaded in the worksheet.' });
+      }
+      if (!shouldSkipCustomerPortalOtp(job) && !worksheet.completionOtpVerified) {
+        return res.status(400).json({ success: false, message: 'Validation failed: Customer Portal OTP verification is required before completing this job.' });
       }
       if (!worksheet.customerSignatureUrl) {
         return res.status(400).json({ success: false, message: 'Validation failed: Customer signature must be captured in the worksheet.' });
@@ -243,6 +263,9 @@ async function updateJobStatus(req, res, next) {
     await job.save();
 
     const io = req.app.get('io') || global._socketIo;
+    if (status === 'completed') {
+      await releaseTechniciansOnCompletion(job, io);
+    }
     const socketPayload = {
       jobId: jobId.toString(),
       bookingId: jobId.toString(),
@@ -267,10 +290,8 @@ async function updateJobStatus(req, res, next) {
         io.to(job.client.toString()).emit('bookingStatusUpdate', socketPayload);
       }
 
-      // Broadcast to assigned technician personal room
-      if (job.assignedTechnician) {
-        io.to(job.assignedTechnician.toString()).emit('jobStatusUpdated', socketPayload);
-      }
+      // Broadcast to all assigned technicians' personal rooms
+      emitToJobTechnicians(io, job, 'jobStatusUpdated', socketPayload);
 
       // Global broadcast for map & live feed listeners
       io.emit('jobStatusUpdated', socketPayload);

@@ -6,6 +6,13 @@ const User = require('../../models/User');
 const pdfService = require('../../services/pdfService');
 const notificationService = require('../../services/notificationService');
 const { authenticate, requireRoles } = require('../../middlewares/auth');
+const {
+  shouldSkipCustomerPortalOtp,
+  isTechnicianOnJob,
+  isLeadTechnician,
+  releaseTechniciansOnCompletion,
+  emitToJobTechnicians,
+} = require('../../utils/jobTeamHelper');
 
 // Helper to get socket.io instance
 function getIo(req) {
@@ -112,9 +119,15 @@ router.put('/job/:jobId', authenticate, async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'This worksheet has already been approved and is locked for edits.' });
     }
 
-    // Authorize: Only assigned technician or managers/admins can edit
-    if (req.user.role === 'technician' && worksheet.technicianId.toString() !== req.user.id) {
-      return res.status(403).json({ success: false, message: 'Access denied: You are not the assigned technician' });
+    // Authorize: Only assigned technician(s) or managers/admins can edit
+    const parentJob = await Job.findById(jobId).lean();
+    if (req.user.role === 'technician') {
+      const canEdit = parentJob
+        ? isTechnicianOnJob(parentJob, req.user.id)
+        : worksheet.technicianId.toString() === req.user.id;
+      if (!canEdit) {
+        return res.status(403).json({ success: false, message: 'Access denied: You are not assigned to this job' });
+      }
     }
 
     // Apply updates
@@ -157,8 +170,16 @@ router.put('/job/:jobId', authenticate, async (req, res, next) => {
 
     // Handle Submission Action
     if (worksheet.status === 'submitted') {
+      const job = parentJob ? await Job.findById(jobId) : await Job.findById(jobId);
+      if (req.user.role === 'technician' && job && !isLeadTechnician(job, req.user.id)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only the Lead Technician has authority to submit final completion proof and close this job.',
+        });
+      }
+      const skipOtp = shouldSkipCustomerPortalOtp(job);
       // Validation rules check on submit
-      if (!worksheet.completionOtpVerified) {
+      if (!skipOtp && !worksheet.completionOtpVerified) {
         return res.status(400).json({ success: false, message: 'Validation failed: Customer OTP verification is required before submission.' });
       }
       if (!worksheet.beforePhotos || worksheet.beforePhotos.length === 0) {
@@ -174,7 +195,6 @@ router.put('/job/:jobId', authenticate, async (req, res, next) => {
       worksheet.submittedAt = new Date();
 
       // Automatically transition Job to completed
-      const job = await Job.findById(jobId);
       if (job) {
         job.status = 'completed';
         job.completedAt = new Date();
@@ -183,10 +203,14 @@ router.put('/job/:jobId', authenticate, async (req, res, next) => {
         const io = getIo(req);
         if (io) {
           io.emit('jobStatusUpdated', { jobId: jobId, status: 'completed' });
+          emitToJobTechnicians(io, job, 'jobStatusUpdated', { jobId: jobId, status: 'completed' });
           if (job.client) {
             io.to(job.client.toString()).emit('jobCompleted', job);
           }
         }
+
+        // Release all assigned technicians back to ONLINE
+        await releaseTechniciansOnCompletion(job, io);
 
         // Notify client
         if (job.client) {
@@ -214,8 +238,8 @@ router.put('/job/:jobId', authenticate, async (req, res, next) => {
         }
       }
 
-      // Mark technician availability as ONLINE
-      if (worksheet.technicianId) {
+      // (Technician availability updated via releaseTechniciansOnCompletion above)
+      if (!job && worksheet.technicianId) {
         const techUser = await User.findByIdAndUpdate(
           worksheet.technicianId,
           {

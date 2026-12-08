@@ -55,6 +55,7 @@ const tripRoutesV2 = require('./routes/v2/tripRoutesV2');
 const errorHandler = require('./middlewares/errorHandler');
 
 const app = express();
+app.set('trust proxy', true);
 app.disable('x-powered-by');
 
 // Security Headers Middleware

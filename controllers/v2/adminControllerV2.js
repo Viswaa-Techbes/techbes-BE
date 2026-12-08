@@ -78,6 +78,12 @@ function formatServiceRequest(job, { address = null, payment = null, lead = null
     acceptedAt: job.acceptedAt || null,
     technicianName: tech.name || null,
     technicianId: tech._id || job.technicianId || null,
+    leadTechnicianId: job.leadTechnicianId || tech._id || job.technicianId || null,
+    assignedTechnicians: Array.isArray(job.assignedTechnicians) ? job.assignedTechnicians : [],
+    bookingSource: job.bookingSource || (job.isAdminCreated ? 'admin' : 'customer_portal'),
+    requiresCustomerPortalOtp: job.requiresCustomerPortalOtp !== undefined
+      ? Boolean(job.requiresCustomerPortalOtp)
+      : !(job.isAdminCreated || job.bookingSource === 'admin'),
     internalNotes: meta.internalNotes || meta.notes || cctv.notes || '',
     priority: meta.priority || lead?.priority || 'medium',
     tags: meta.tags || '',
@@ -150,6 +156,8 @@ async function createServiceRequest(req, res, next) {
       scheduledTime,
       priority,
       technicianId,
+      technicianIds,
+      leadTechnicianId,
       dispatchNote,
     } = req.body;
 
@@ -228,6 +236,9 @@ async function createServiceRequest(req, res, next) {
       status: 'pending',
       dispatchStatus: 'pending_dispatch',
       dispatchNote: (dispatchNote || '').trim(),
+      isAdminCreated: true,
+      bookingSource: 'admin',
+      requiresCustomerPortalOtp: false,
       startOtp,
       completionOtp,
       useNewFlow: true,
@@ -246,9 +257,19 @@ async function createServiceRequest(req, res, next) {
     });
 
     const io = req.app.get('io') || global._socketIo;
-    if (technicianId) {
+    const requestedTechIds = Array.isArray(technicianIds) && technicianIds.length > 0
+      ? technicianIds.filter(Boolean)
+      : (technicianId ? [technicianId] : []);
+    if (requestedTechIds.length > 0) {
       const dispatchService = require('../../services/dispatchService');
-      await dispatchService.adminOverrideAssignment(job._id, technicianId, req.user.id, io, dispatchNote || '');
+      await dispatchService.adminAssignTechnicians(
+        job._id,
+        requestedTechIds,
+        leadTechnicianId || requestedTechIds[0],
+        req.user.id,
+        io,
+        dispatchNote || ''
+      );
     } else if (io) {
       io.to('admin_room').emit('newBooking', {
         jobId: job._id.toString(),
@@ -1345,8 +1366,12 @@ async function getJobs(req, res, next) {
 
 async function createJob(req, res, next) {
   try {
-    const { title, customerName, customerPhone, location, technicianId, price, description, serviceType } = req.body;
+    const { title, customerName, customerPhone, location, technicianId, technicianIds, leadTechnicianId, price, description, serviceType } = req.body;
     if (!title) return res.status(400).json({ success: false, message: 'title is required' });
+    const requestedTechIds = Array.isArray(technicianIds) && technicianIds.length > 0
+      ? technicianIds.filter(Boolean)
+      : (technicianId ? [technicianId] : []);
+    const primaryTechId = leadTechnicianId || requestedTechIds[0] || null;
     const job = await Job.create({
       title: title.trim(),
       description: description?.trim() || '',
@@ -1356,11 +1381,19 @@ async function createJob(req, res, next) {
       price: Number(price) || 0,
       amount: Number(price) || 0,
       serviceType: serviceType || 'installation',
-      assignedTechnician: technicianId || null,
+      assignedTechnician: primaryTechId,
+      leadTechnicianId: primaryTechId,
       assignedManager: req.user.id,
-      status: technicianId ? 'assigned' : 'pending',
+      status: primaryTechId ? 'assigned' : 'pending',
       isAdminCreated: true,
+      bookingSource: 'admin',
+      requiresCustomerPortalOtp: false,
     });
+    if (requestedTechIds.length > 0) {
+      const dispatchService = require('../../services/dispatchService');
+      const io = req.app.get('io') || global._socketIo;
+      await dispatchService.adminAssignTechnicians(job._id, requestedTechIds, primaryTechId, req.user.id, io, '');
+    }
     const populated = await Job.findById(job._id).populate('assignedTechnician', 'name email specialty').lean();
     return res.status(201).json({ success: true, data: populated });
   } catch (err) {
@@ -1704,17 +1737,28 @@ async function getAvailableTechnicians(req, res, next) {
 async function assignBooking(req, res, next) {
   try {
     const { id } = req.params;
-    const { technicianId, dispatchNote } = req.body;
+    const { technicianId, technicianIds, leadTechnicianId, dispatchNote } = req.body;
 
-    if (!technicianId) {
-      return res.status(400).json({ success: false, message: 'technicianId is required' });
+    const requestedTechIds = Array.isArray(technicianIds) && technicianIds.length > 0
+      ? technicianIds.filter(Boolean)
+      : (technicianId ? [technicianId] : []);
+
+    if (requestedTechIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'technicianId or technicianIds is required' });
     }
 
     const io = req.app.get('io') || global._socketIo;
     const dispatchService = require('../../services/dispatchService');
-    const job = await dispatchService.adminOverrideAssignment(id, technicianId, req.user.id, io, dispatchNote);
+    const job = await dispatchService.adminAssignTechnicians(
+      id,
+      requestedTechIds,
+      leadTechnicianId || requestedTechIds[0],
+      req.user.id,
+      io,
+      dispatchNote
+    );
 
-    return res.json({ success: true, data: job, message: 'Technician assigned successfully' });
+    return res.json({ success: true, data: job, message: 'Technician(s) assigned successfully' });
   } catch (err) {
     next(err);
   }

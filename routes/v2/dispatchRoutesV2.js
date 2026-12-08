@@ -261,16 +261,31 @@ router.post('/otp/start/:jobId', verifyToken, async (req, res) => {
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     console.log(`[OTP] START JOB OTP for Job ${jobId}: ${otp}`);
 
+    job.startOtp = otp;
+    await job.save();
+
     const otpHash = await bcrypt.hash(otp, 12);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
 
+    await OtpVerification.deleteMany({ bookingId: job._id, purpose: 'start_job' });
     await OtpVerification.deleteMany({ email: jobId, purpose: 'start_job' });
     await OtpVerification.create({
       email: jobId,
       otpHash,
+      otp,
       purpose: 'start_job',
+      bookingId: job._id,
+      technicianId: job.assignedTechnician || null,
+      customerId: job.client || null,
+      used: false,
       expiresAt,
     });
+
+    const io = getIo(req);
+    if (io && job.client) {
+      io.to(job.client.toString()).emit('otpGenerated', { jobId: jobId.toString(), bookingId: jobId.toString(), startOtp: otp, type: 'start_job' });
+      io.to(job.client.toString()).emit('bookingStatusUpdated', { jobId: jobId.toString(), bookingId: jobId.toString(), startOtp: otp, status: job.status });
+    }
 
     let emailSent = false;
     if (job.client) {
@@ -372,15 +387,27 @@ router.post('/otp/complete/:jobId', verifyToken, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Job not found' });
     }
 
+    const { shouldSkipCustomerPortalOtp, isLeadTechnician, releaseTechniciansOnCompletion } = require('../../utils/jobTeamHelper');
     const userRole = req.user.role;
     const userId = req.user._id || req.user.id;
-    if (userRole === 'technician' && (!job.assignedTechnician || job.assignedTechnician.toString() !== userId.toString())) {
-      return res.status(403).json({ success: false, message: 'Not authorized to complete this job' });
+    if (userRole === 'technician' && !isLeadTechnician(job, userId)) {
+      return res.status(403).json({ success: false, message: 'Only the Lead Technician is authorized to complete this job' });
+    }
+
+    if (shouldSkipCustomerPortalOtp(job)) {
+      return res.json({
+        success: true,
+        otpRequired: false,
+        message: 'Customer Portal OTP not required for admin-created work order',
+      });
     }
 
     // Generate 6 digit OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
     console.log(`[OTP] COMPLETE JOB OTP for Job ${jobId}: ${otp}`);
+
+    job.completionOtp = otp;
+    await job.save();
 
     const otpHash = await bcrypt.hash(otp, 12);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
@@ -392,6 +419,22 @@ router.post('/otp/complete/:jobId', verifyToken, async (req, res) => {
       purpose: 'complete_job',
       expiresAt,
     });
+
+    const io = getIo(req);
+    if (io && job.client) {
+      io.to(job.client.toString()).emit('otpGenerated', {
+        jobId: jobId.toString(),
+        bookingId: jobId.toString(),
+        completionOtp: otp,
+        type: 'complete_job',
+      });
+      io.to(job.client.toString()).emit('bookingStatusUpdated', {
+        jobId: jobId.toString(),
+        bookingId: jobId.toString(),
+        completionOtp: otp,
+        status: job.status,
+      });
+    }
 
     let emailSent = false;
     if (job.client) {
@@ -487,13 +530,8 @@ router.post('/otp/complete/:jobId/verify', verifyToken, async (req, res) => {
     job.completedAt = new Date();
     await job.save();
 
-    if (job.assignedTechnician) {
-      await User.findByIdAndUpdate(job.assignedTechnician, {
-        availabilityStatus: 'ONLINE',
-        activeJobId: null,
-        $inc: { completedJobs: 1 }
-      });
-    }
+    const { releaseTechniciansOnCompletion, emitToJobTechnicians } = require('../../utils/jobTeamHelper');
+    await releaseTechniciansOnCompletion(job, req.app.get('io') || global._socketIo);
 
     const io = global._socketIo || req.app.get('io') || null;
     if (io) {

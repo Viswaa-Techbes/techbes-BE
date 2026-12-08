@@ -37,7 +37,8 @@ function generateOtp() {
 
 async function login(req, res, next) {
   try {
-    const identifier = req.body.email || req.body.mobileNumber;
+    const rawIdentifier = req.body.email || req.body.mobileNumber || req.body.phone || req.body.identifier;
+    const identifier = typeof rawIdentifier === 'string' ? rawIdentifier.trim() : String(rawIdentifier || '').trim();
     const { password } = req.body;
     if (!identifier || !password) {
       return res.status(400).json({ success: false, message: 'email/mobileNumber and password are required' });
