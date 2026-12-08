@@ -213,7 +213,7 @@ async function resolveAiProviderConfig(override = null) {
 
 async function callGemini({ apiKey, model, systemPrompt, historyMessages }) {
   const primaryModel = model || DEFAULT_MODELS.gemini;
-  const fallbackChain = [primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(
+  const fallbackChain = [primaryModel, 'gemini-3.8-flash', 'gemini-2.5-flash'].filter(
     (m, idx, arr) => m && arr.indexOf(m) === idx
   );
 
