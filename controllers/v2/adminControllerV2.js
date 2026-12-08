@@ -80,10 +80,10 @@ function formatServiceRequest(job, { address = null, payment = null, lead = null
     technicianId: tech._id || job.technicianId || null,
     leadTechnicianId: job.leadTechnicianId || tech._id || job.technicianId || null,
     assignedTechnicians: Array.isArray(job.assignedTechnicians) ? job.assignedTechnicians : [],
-    bookingSource: job.bookingSource || (job.isAdminCreated ? 'admin' : 'customer_portal'),
+    bookingSource: job.bookingSource || ((job.isAdminCreated || (!job.client && !job.customerId)) ? 'admin' : 'customer_portal'),
     requiresCustomerPortalOtp: job.requiresCustomerPortalOtp !== undefined
       ? Boolean(job.requiresCustomerPortalOtp)
-      : !(job.isAdminCreated || job.bookingSource === 'admin'),
+      : !(job.isAdminCreated || job.bookingSource === 'admin' || (!job.client && !job.customerId)),
     internalNotes: meta.internalNotes || meta.notes || cctv.notes || '',
     priority: meta.priority || lead?.priority || 'medium',
     tags: meta.tags || '',

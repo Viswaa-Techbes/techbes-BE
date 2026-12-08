@@ -15,10 +15,12 @@ const ACTIVE_JOB_STATUSES = [
 
 function shouldSkipCustomerPortalOtp(job) {
   if (!job) return false;
+  const hasCustomerAccount = Boolean(job.customerId || job.client);
   return (
     job.requiresCustomerPortalOtp === false ||
     job.bookingSource === 'admin' ||
-    job.isAdminCreated === true
+    job.isAdminCreated === true ||
+    (!hasCustomerAccount && job.bookingSource !== 'customer_portal')
   );
 }
 
