@@ -2244,10 +2244,22 @@ async function rejectExpense(req, res, next) {
 async function getSettings(req, res, next) {
   try {
     const SystemSetting = mongoose.models.SystemSetting || require('../../models/SystemSetting');
-    const travelRatePerKm = await SystemSetting.getTravelRatePerKm();
+    const doc = await SystemSetting.findOne({ key: 'global' }).lean();
+    const travelRatePerKm = (doc && typeof doc.travelRatePerKm === 'number') ? doc.travelRatePerKm : 5;
+    const rawKey = doc?.aiApiKey || '';
+    const hasAiApiKey = Boolean(rawKey);
+    const aiApiKeyMasked = rawKey
+      ? (rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}` : '••••••••')
+      : '';
     return res.json({
       success: true,
-      data: { travelRatePerKm },
+      data: {
+        travelRatePerKm,
+        aiProvider: doc?.aiProvider || 'gemini',
+        aiModel: doc?.aiModel || '',
+        hasAiApiKey,
+        aiApiKeyMasked,
+      },
     });
   } catch (err) {
     next(err);
@@ -2257,23 +2269,75 @@ async function getSettings(req, res, next) {
 async function updateSettings(req, res, next) {
   try {
     const SystemSetting = mongoose.models.SystemSetting || require('../../models/SystemSetting');
-    const rawRate = req.body?.travelRatePerKm;
-    const rate = Number(rawRate);
-    if (Number.isNaN(rate) || rate < 0 || rate > 500) {
-      return res.status(400).json({ success: false, message: 'travelRatePerKm must be between 0 and 500' });
+    const updates = { updatedBy: req.user?.id || null };
+
+    if (req.body?.travelRatePerKm !== undefined) {
+      const rate = Number(req.body.travelRatePerKm);
+      if (Number.isNaN(rate) || rate < 0 || rate > 500) {
+        return res.status(400).json({ success: false, message: 'travelRatePerKm must be between 0 and 500' });
+      }
+      updates.travelRatePerKm = rate;
     }
+
+    if (req.body?.aiProvider !== undefined) {
+      const allowedProviders = ['gemini', 'groq', 'openrouter', 'openai'];
+      if (!allowedProviders.includes(req.body.aiProvider)) {
+        return res.status(400).json({ success: false, message: 'Invalid AI provider' });
+      }
+      updates.aiProvider = req.body.aiProvider;
+    }
+
+    if (req.body?.aiModel !== undefined) {
+      updates.aiModel = String(req.body.aiModel || '').trim();
+    }
+
+    if (req.body?.aiApiKey !== undefined && !String(req.body.aiApiKey).includes('••••')) {
+      updates.aiApiKey = String(req.body.aiApiKey || '').trim();
+    }
+
     const doc = await SystemSetting.findOneAndUpdate(
       { key: 'global' },
-      { travelRatePerKm: rate, updatedBy: req.user?.id || null },
+      { $set: updates },
       { upsert: true, new: true }
     );
+    const rawKey = doc.aiApiKey || '';
     return res.json({
       success: true,
-      message: `Travel allowance rate updated to ₹${rate}/km`,
-      data: { travelRatePerKm: doc.travelRatePerKm },
+      message: 'System settings updated successfully',
+      data: {
+        travelRatePerKm: doc.travelRatePerKm,
+        aiProvider: doc.aiProvider || 'gemini',
+        aiModel: doc.aiModel || '',
+        hasAiApiKey: Boolean(rawKey),
+        aiApiKeyMasked: rawKey
+          ? (rawKey.length > 8 ? `${rawKey.slice(0, 4)}••••${rawKey.slice(-4)}` : '••••••••')
+          : '',
+      },
     });
   } catch (err) {
     next(err);
+  }
+}
+
+async function testAiSettings(req, res, next) {
+  try {
+    const { testAiProviderConnection } = require('../../services/aiQuotationService');
+    const { aiProvider, aiApiKey, aiModel } = req.body || {};
+    const result = await testAiProviderConnection({
+      provider: aiProvider,
+      apiKey: aiApiKey && !String(aiApiKey).includes('••••') ? aiApiKey : undefined,
+      model: aiModel,
+    });
+    return res.json({
+      success: true,
+      message: `Connected (${result.provider} / ${result.model})`,
+      data: result,
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err.message || 'AI connection test failed',
+    });
   }
 }
 
@@ -2595,6 +2659,7 @@ module.exports = {
   approveEmployee,
   getSettings,
   updateSettings,
+  testAiSettings,
   getPenalties,
   createPenalty,
   updatePenalty,

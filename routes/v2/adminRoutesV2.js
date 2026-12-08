@@ -7,6 +7,8 @@ const attendanceControllerV2 = require('../../controllers/v2/attendanceControlle
 const { authenticate, requireRoles } = require('../../middlewares/auth');
 const quoteControllerV2 = require('../../controllers/v2/quoteControllerV2');
 const inventoryControllerV2 = require('../../controllers/v2/inventoryControllerV2');
+const kycControllerV2 = require('../../controllers/v2/kycControllerV2');
+const visitorLogControllerV2 = require('../../controllers/v2/visitorLogControllerV2');
 
 const router = express.Router();
 
@@ -56,6 +58,12 @@ router.patch('/employees/:id/reset-password', adminControllerV2.changeUserPasswo
 router.post('/employees/:id/reset-password', adminControllerV2.changeUserPassword);
 router.put('/employees/:id/reset-password', adminControllerV2.changeUserPassword);
 router.put('/employees/:id/password', adminControllerV2.changeUserPassword);
+router.patch('/employees/:id/approve', adminControllerV2.approveEmployee);
+router.post('/employees/:id/approve', adminControllerV2.approveEmployee);
+router.patch('/employees/:id/permissions', adminControllerV2.updateManagerPermissions);
+router.patch('/users/:id/permissions', adminControllerV2.updateManagerPermissions);
+router.patch('/users/:id/approve', adminControllerV2.approveEmployee);
+router.post('/users/:id/approve', adminControllerV2.approveEmployee);
 
 // Legacy aliases or specific routes if needed
 router.post('/create-user', adminControllerV2.createUser); // Alias for compatibility
@@ -211,8 +219,15 @@ router.patch('/expenses/:id/approve', adminControllerV2.approveExpense);
 router.post('/expenses/:id/approve', adminControllerV2.approveExpense);
 router.patch('/expenses/:id/reject', adminControllerV2.rejectExpense);
 router.post('/expenses/:id/reject', adminControllerV2.rejectExpense);
+
+// System Settings
+router.get('/settings', adminControllerV2.getSettings);
+router.put('/settings', adminControllerV2.updateSettings);
+router.patch('/settings', adminControllerV2.updateSettings);
+router.post('/settings/test-ai', adminControllerV2.testAiSettings);
 router.get('/reviews', adminControllerV2.getReviews);
-router.get('/attendance', adminControllerV2.getAttendance);
+router.get('/attendance', attendanceControllerV2.getTodayAttendance);
+router.get('/attendance/monthly', attendanceControllerV2.getMonthlyMatrix);
 router.get('/addresses', adminControllerV2.getAddresses);
 
 // ─── Dynamic Category & Subcategory Management ────────────────────────────────
@@ -310,5 +325,18 @@ router.post('/quotes/:id/send', quoteControllerV2.sendQuotation);
 router.post('/quotes/:id/convert', quoteControllerV2.convertToBooking);
 router.get('/quotes/:id/invoice', quoteControllerV2.getQuotationInvoice);
 router.get('/quotes/:id/invoice/:paymentType', quoteControllerV2.getQuotationInvoice);
+
+// Technician Penalties
+router.get('/penalties', adminControllerV2.getPenalties);
+router.post('/penalties', adminControllerV2.createPenalty);
+router.patch('/penalties/:id', adminControllerV2.updatePenalty);
+router.delete('/penalties/:id', adminControllerV2.deletePenalty);
+
+// KYC Proofs & Unregistered Approved Candidates
+router.get('/kyc', kycControllerV2.getAllKyc);
+router.get('/kyc/unregistered-approved', adminControllerV2.getUnregisteredApprovedKyc);
+
+// Main Website Visitor & Location Analytics
+router.get('/analytics/main', visitorLogControllerV2.getMainAnalytics);
 
 module.exports = router;
