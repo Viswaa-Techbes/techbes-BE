@@ -9,7 +9,7 @@ const GREETING_OR_FILLER_RE = /^(hi+|hello+|hey+|hlo+|yo+|hola|namaste|namaskara
 const DOMAIN_KEYWORDS_RE = /\b(cctv|camera|cameras|cam|cams|dome|bullet|ptz|nvr|dvr|ip|hd|night|colorvu|biometric|fingerprint|attendance|access|door|rfid|wifi|wi-fi|router|mesh|network|lan|switch|cabling|cat6|intercom|epabx|automation|smart|amc|maintenance|repair|install|installation|setup|quote|quotation|estimate|price|cost|warehouse|office|shop|store|home|villa|apartment|school|factory|godown|hospital|parking|hdd|poe|ups|surge)\b/i;
 
 const DEFAULT_MODELS = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-3.5-flash-lite',
   groq: 'llama-3.3-70b-versatile',
   openrouter: 'google/gemini-2.5-flash',
   openai: 'gpt-4o-mini',
@@ -212,34 +212,50 @@ async function resolveAiProviderConfig(override = null) {
 }
 
 async function callGemini({ apiKey, model, systemPrompt, historyMessages }) {
-  const modelId = model || DEFAULT_MODELS.gemini;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const primaryModel = model || DEFAULT_MODELS.gemini;
+  const fallbackChain = [primaryModel, 'gemini-2.5-flash', 'gemini-2.0-flash'].filter(
+    (m, idx, arr) => m && arr.indexOf(m) === idx
+  );
+
   const contents = historyMessages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: String(m.content || '') }],
   }));
 
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  let lastErr = null;
+  for (const modelId of fallbackChain) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents,
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
 
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+    if (resp.status === 404 && modelId !== fallbackChain[fallbackChain.length - 1]) {
+      console.warn(`[aiQuotationService] Gemini model ${modelId} returned 404, retrying next fallback...`);
+      continue;
+    }
+
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      lastErr = new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+      throw lastErr;
+    }
+
+    const data = await resp.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) throw new Error('Empty Gemini response');
+    return JSON.parse(stripJsonFences(text));
   }
-  const data = await resp.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('Empty Gemini response');
-  return JSON.parse(stripJsonFences(text));
+
+  throw lastErr || new Error('Gemini API request failed');
 }
 
 async function callOpenAiCompatible({ endpoint, apiKey, model, extraHeaders = {}, systemPrompt, historyMessages, useJsonFormat = true }) {
