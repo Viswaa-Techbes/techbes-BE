@@ -138,12 +138,12 @@ app.use(cors({
 }));
 // capture raw body for webhook signature verification
 app.use(express.json({
-  limit: '10mb',
+  limit: '25mb',
   verify: (req, res, buf) => {
     req.rawBody = buf;
   }
 }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Serve uploaded files statically
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -169,6 +169,7 @@ app.use('/technicians', technicianRoutes);
 app.use('/technician', technicianRoutes); // Alias
 app.use('/jobs', jobRoutes);
 app.use('/expenses', expenseRoutes);
+app.use('/api/v2/expenses', expenseRoutes);
 app.use('/reviews', reviewRoutes);
 app.use('/api/v2/reviews', reviewRoutes);
 app.use('/notifications', notificationRoutes);

@@ -1,4 +1,7 @@
+const mongoose = require('mongoose');
 const Expense = require('../models/Expense');
+const Job = require('../models/Job');
+const { isTechnicianOnJob } = require('../utils/jobTeamHelper');
 
 /**
  * GET /expenses
@@ -19,7 +22,7 @@ async function listExpenses(req, res, next) {
     const expenses = await Expense.find(query)
       .sort({ createdAt: -1 })
       .populate('technicianId', 'name email')
-      .populate('jobId', 'title')
+      .populate('jobId', 'bookingNumber title customerName')
       .lean();
 
     return res.json({
@@ -37,7 +40,15 @@ async function listExpenses(req, res, next) {
  */
 async function createExpense(req, res, next) {
   try {
-    const { description, amount, jobId, receiptUrl } = req.body;
+    const { description, amount, jobId, workOrderId, taskId, receiptUrl, category } = req.body;
+    const resolvedJobId = (jobId || workOrderId || taskId || '').toString().trim();
+
+    if (!resolvedJobId || !mongoose.Types.ObjectId.isValid(resolvedJobId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'A valid Job / Work Order (jobId) is mandatory. Expenses can only be booked against an existing job.',
+      });
+    }
 
     if (!description || amount === undefined || amount === null) {
       return res.status(400).json({ success: false, message: 'Description and amount are required' });
@@ -57,18 +68,25 @@ async function createExpense(req, res, next) {
       return res.status(400).json({ success: false, message: 'Description must be at least 3 characters long' });
     }
 
-    if (jobId) {
-      const Job = require('../models/Job');
-      const jobExists = await Job.findById(jobId).select('_id title customerName');
-      if (!jobExists) {
-        return res.status(400).json({ success: false, message: 'Linked project/job not found' });
-      }
+    const jobExists = await Job.findById(resolvedJobId)
+      .select('_id title bookingNumber customerName assignedTechnician leadTechnicianId assignedTechnicians technicianId')
+      .lean();
+    if (!jobExists) {
+      return res.status(400).json({ success: false, message: 'Linked Job / Work Order not found in system' });
+    }
+
+    if (req.user.role === 'technician' && !isTechnicianOnJob(jobExists, req.user.id)) {
+      return res.status(403).json({
+        success: false,
+        message: 'You are not assigned to the selected Job / Work Order',
+      });
     }
 
     const expense = await Expense.create({
       description: cleanDesc,
+      category: category && typeof category === 'string' && category.trim() ? category.trim() : 'General',
       amount: numAmount,
-      jobId: jobId || undefined,
+      jobId: jobExists._id,
       receiptUrl: receiptUrl || undefined,
       technicianId: req.user.id,
       status: 'pending',

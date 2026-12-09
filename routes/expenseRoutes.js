@@ -6,7 +6,7 @@ const { authenticate, requireRoles } = require('../middlewares/auth');
 router.use(authenticate);
 
 router.get('/', expenseController.listExpenses);
-router.post('/', requireRoles('technician'), expenseController.createExpense);
+router.post('/', requireRoles('technician', 'manager', 'admin'), expenseController.createExpense);
 router.patch('/:id/status', requireRoles('admin', 'manager'), expenseController.updateExpenseStatus);
 
 module.exports = router;
