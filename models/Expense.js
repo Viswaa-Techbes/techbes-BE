@@ -53,6 +53,19 @@ const expenseSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    tripId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'TripLog',
+      default: null,
+    },
+    startKm: { type: Number, default: null },
+    endKm: { type: Number, default: null },
+    totalKm: { type: Number, default: null },
+    ratePerKm: { type: Number, default: null },
+    startMeterPhotoUrl: { type: String, default: '' },
+    endMeterPhotoUrl: { type: String, default: '' },
+    fromLocation: { type: String, default: '' },
+    toLocation: { type: String, default: '' },
   },
   { timestamps: true }
 );
