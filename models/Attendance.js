@@ -29,6 +29,26 @@ const attendanceSchema = new mongoose.Schema(
       type: Number,
       default: 0, // in hours
     },
+    loginSelfieUrl: {
+      type: String,
+      default: '',
+    },
+    loginLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      address: { type: String, default: '' },
+      timestamp: { type: Date, default: null },
+    },
+    logoutSelfieUrl: {
+      type: String,
+      default: '',
+    },
+    logoutLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      address: { type: String, default: '' },
+      timestamp: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );
