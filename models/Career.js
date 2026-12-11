@@ -2,6 +2,11 @@ const mongoose = require('mongoose');
 
 const careerSchema = new mongoose.Schema(
   {
+    fullName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     name: {
       type: String,
       required: true,
@@ -18,6 +23,11 @@ const careerSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    role: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     roleApplied: {
       type: String,
       required: true,
@@ -27,14 +37,28 @@ const careerSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    city: {
+      type: String,
+      trim: true,
+      default: 'Bangalore',
+    },
+    notes: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     resumeUrl: {
       type: String,
       required: true,
     },
+    resumeOriginalName: {
+      type: String,
+      default: '',
+    },
     status: {
       type: String,
-      enum: ['applied', 'shortlisted', 'hired', 'rejected'],
-      default: 'applied',
+      enum: ['new', 'shortlisted', 'interview', 'hired', 'rejected', 'applied'],
+      default: 'new',
     },
   },
   { timestamps: true }

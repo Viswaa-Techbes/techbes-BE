@@ -52,6 +52,12 @@ const quoteRequestSchema = new mongoose.Schema(
       type: String,
       default: 'Website Quote Request',
     },
+    leadType: {
+      type: String,
+      enum: ['quotation', 'consultation'],
+      default: 'quotation',
+      index: true,
+    },
     locality: {
       type: String,
       required: [true, 'Bangalore Area/Locality is required'],
@@ -253,6 +259,11 @@ const quoteRequestSchema = new mongoose.Schema(
       sparse: true,
     },
     orderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Job',
+      default: null,
+    },
+    jobId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Job',
       default: null,

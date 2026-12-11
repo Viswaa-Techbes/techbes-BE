@@ -524,23 +524,28 @@ function sanitizeQuoteForCustomer(quote) {
   const plain = quote.toObject ? quote.toObject() : { ...quote };
 
   if (!isSentOrPaid) {
-    // Hide prices completely
+    // Hide prices completely, but provide clean safe defaults for numbers
     plain.items = (plain.items || []).map((item) => ({
       _id: item._id,
       productName: item.productName,
-      quantity: item.quantity,
-      unitPrice: null,
-      lineTotal: null,
+      quantity: item.quantity || 1,
+      unitPrice: 0,
+      lineTotal: 0,
     }));
-    plain.subtotal = null;
-    plain.gstAmount = null;
-    plain.finalAmount = null;
-    plain.pricingBreakdown = null;
-    plain.advancePercentage = null;
-    plain.advanceAmount = null;
-    plain.advancePaidAmount = null;
-    plain.balanceAmount = null;
-    plain.balancePaidAmount = null;
+    plain.subtotal = 0;
+    plain.gstAmount = 0;
+    plain.finalAmount = 0;
+    plain.pricingBreakdown = {
+      labourCharge: 0,
+      serviceCharge: 0,
+      accessoriesCharge: 0,
+      miscCharge: 0,
+    };
+    plain.advancePercentage = 0;
+    plain.advanceAmount = 0;
+    plain.advancePaidAmount = 0;
+    plain.balanceAmount = 0;
+    plain.balancePaidAmount = 0;
     plain.pricingStatus = 'Pricing Under Review by TechBes Admin';
   } else {
     plain.pricingStatus = 'Pricing Ready';
@@ -553,23 +558,92 @@ function sanitizeQuoteForCustomer(quote) {
     const advPaid = Number(plain.advancePaidAmount || 0);
     if (plain.balanceAmount === undefined || plain.balanceAmount === null) {
       plain.balanceAmount = advPaid > 0
-        ? Math.max(0, Math.round((finalAmount - advPaid - (plain.balancePaidAmount || 0)) * 100) / 100)
+        ? Math.max(0, Math.round((finalAmount - advPaid - (Number(plain.balancePaidAmount) || 0)) * 100) / 100)
         : Math.max(0, Math.round((finalAmount - plain.advanceAmount) * 100) / 100);
     }
-    plain.pricingBreakdown = plain.pricingBreakdown || {
-      labourCharge: 0,
-      serviceCharge: 0,
-      accessoriesCharge: 0,
-      miscCharge: 0,
+    plain.subtotal = Number(plain.subtotal || 0);
+    plain.gstAmount = Number(plain.gstAmount || 0);
+    plain.finalAmount = finalAmount;
+    plain.advancePaidAmount = advPaid;
+    plain.balancePaidAmount = Number(plain.balancePaidAmount || 0);
+    plain.pricingBreakdown = {
+      labourCharge: Number(plain.pricingBreakdown?.labourCharge || 0),
+      serviceCharge: Number(plain.pricingBreakdown?.serviceCharge || 0),
+      accessoriesCharge: Number(plain.pricingBreakdown?.accessoriesCharge || 0),
+      miscCharge: Number(plain.pricingBreakdown?.miscCharge || 0),
     };
+    plain.items = (plain.items || []).map((item) => ({
+      _id: item._id,
+      productName: item.productName,
+      quantity: Number(item.quantity || 1),
+      unitPrice: Number(item.unitPrice || 0),
+      lineTotal: Number(item.lineTotal || 0),
+    }));
   }
 
   // Include job status if linked
   if (plain.orderId && typeof plain.orderId === 'object' && plain.orderId.status) {
     plain.jobStatus = plain.orderId.status;
   }
+  if (!plain.jobId && plain.orderId) {
+    plain.jobId = plain.orderId;
+  }
+  if (!plain.orderId && plain.jobId) {
+    plain.orderId = plain.jobId;
+  }
 
   return plain;
+}
+
+/**
+ * Helper to extract normalized last-10-digits of a phone number
+ */
+function getLast10Digits(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+/**
+ * Build MongoDB filter for matching quotes belonging to a customer
+ */
+function buildCustomerQuoteFilter(userId, userDoc) {
+  const orConditions = [{ customerId: userId }];
+
+  const email = userDoc?.email ? String(userDoc.email).trim() : '';
+  if (email) {
+    const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    orConditions.push({ email: new RegExp(`^${escapedEmail}$`, 'i') });
+  }
+
+  const tenDigit = getLast10Digits(userDoc?.mobileNumber || userDoc?.phone);
+  if (tenDigit) {
+    const phoneRegex = new RegExp(`${tenDigit}$`);
+    orConditions.push(
+      { mobile: phoneRegex },
+      { whatsapp: phoneRegex },
+      { customerMobile: phoneRegex }
+    );
+  }
+
+  return { $or: orConditions };
+}
+
+/**
+ * Check if a customer owns a given quote by customerId, email, or normalized 10-digit mobile
+ */
+function isQuoteOwner(quote, userId, userDoc) {
+  if (!quote) return false;
+  if (quote.customerId && String(quote.customerId) === String(userId)) return true;
+
+  const userEmail = userDoc?.email ? String(userDoc.email).trim().toLowerCase() : '';
+  const quoteEmail = quote.email ? String(quote.email).trim().toLowerCase() : '';
+  if (userEmail && quoteEmail && userEmail === quoteEmail) return true;
+
+  const userTen = getLast10Digits(userDoc?.mobileNumber || userDoc?.phone);
+  const quoteTen = getLast10Digits(quote.mobile || quote.whatsapp || quote.customerMobile);
+  if (userTen && quoteTen && userTen === quoteTen) return true;
+
+  return false;
 }
 
 /**
@@ -579,14 +653,7 @@ async function getCustomerQuotes(req, res, next) {
   try {
     const userId = req.user.id;
     const userDoc = req.authUser || (await User.findById(userId));
-    const mobile = userDoc ? userDoc.mobileNumber : '';
-
-    const filter = {
-      $or: [{ customerId: userId }],
-    };
-    if (mobile) {
-      filter.$or.push({ mobile });
-    }
+    const filter = buildCustomerQuoteFilter(userId, userDoc);
 
     const quotes = await QuoteRequest.find(filter).populate('orderId', 'status scheduledTime technicianName assignedTechnician').sort({ createdAt: -1 });
     const sanitized = quotes.map(sanitizeQuoteForCustomer);
@@ -618,12 +685,7 @@ async function getQuoteDetailsForCustomer(req, res, next) {
     // Security check: if customer is logged in, verify ownership
     if (req.user && req.user.role === 'client') {
       const userDoc = req.authUser || (await User.findById(req.user.id));
-      const userMobile = userDoc?.mobileNumber;
-      const isOwner =
-        (quote.customerId && quote.customerId.toString() === req.user.id) ||
-        (userMobile && quote.mobile === userMobile);
-
-      if (!isOwner) {
+      if (!isQuoteOwner(quote, req.user.id, userDoc)) {
         return res.status(403).json({ success: false, message: 'Access denied to this quotation' });
       }
     }
@@ -965,18 +1027,41 @@ async function sendQuotation(req, res, next) {
     const validity = quote.validityDays || 15;
     const validUntil = new Date(Date.now() + validity * 24 * 60 * 60 * 1000);
 
-    // Ensure advance/balance amounts are configured
-    if (!quote.advanceAmount || quote.advanceAmount <= 0) {
-      quote.advancePercentage = quote.advancePercentage || 50;
-      quote.advanceAmount = Math.round(((quote.finalAmount * quote.advancePercentage) / 100) * 100) / 100;
-      quote.balanceAmount = (quote.advancePaidAmount || 0) > 0
-        ? Math.max(0, Math.round((quote.finalAmount - quote.advancePaidAmount - (quote.balancePaidAmount || 0)) * 100) / 100)
-        : Math.max(0, Math.round((quote.finalAmount - quote.advanceAmount) * 100) / 100);
+    // Configure advance/balance amounts (default 0% advance - pay on completion)
+    if (quote.advancePercentage === undefined || quote.advancePercentage === null) {
+      quote.advancePercentage = 0;
     }
+    quote.advanceAmount = Math.round(((quote.finalAmount * quote.advancePercentage) / 100) * 100) / 100;
+    quote.balanceAmount = (quote.advancePaidAmount || 0) > 0
+      ? Math.max(0, Math.round((quote.finalAmount - quote.advancePaidAmount - (quote.balancePaidAmount || 0)) * 100) / 100)
+      : Math.max(0, Math.round((quote.finalAmount - quote.advanceAmount) * 100) / 100);
 
     quote.status = 'quotation_sent';
     quote.sentAt = new Date();
     quote.validUntil = validUntil;
+
+    // Bind quote to customer's portal account (customerId & email) if found
+    const customerTen = cleanPhone.slice(-10);
+    const userLookupOr = [];
+    if (quote.customerId) userLookupOr.push({ _id: quote.customerId });
+    if (quote.email && String(quote.email).trim()) {
+      const escapedEmail = String(quote.email).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      userLookupOr.push({ email: new RegExp(`^${escapedEmail}$`, 'i') });
+    }
+    if (customerTen) {
+      const phoneRx = new RegExp(`${customerTen}$`);
+      userLookupOr.push({ mobileNumber: phoneRx }, { phone: phoneRx });
+    }
+    if (userLookupOr.length > 0) {
+      const matchedUser = await User.findOne({ $or: userLookupOr, isDeleted: { $ne: true } }).select('_id email');
+      if (matchedUser) {
+        quote.customerId = matchedUser._id;
+        if (!quote.email && matchedUser.email) {
+          quote.email = matchedUser.email;
+        }
+      }
+    }
+
     await quote.save();
 
     // Prepare WhatsApp Notification content per Part 12
@@ -1571,6 +1656,82 @@ async function updateQuoteRequest(req, res, next) {
     }
 
     Object.assign(quote, req.body);
+
+    // Auto-create/upsert linked Work Order (Job) if admin sets status to accepted or converted_to_order
+    const isAcceptedStatus = ['quotation_accepted', 'Accepted', 'converted_to_order', 'Converted to Booking', 'Converted'].includes(quote.status);
+    let createdJob = null;
+    if (isAcceptedStatus && !quote.orderId && !quote.jobId) {
+      const Job = require('../../models/Job');
+      const JobStatusHistory = mongoose.model('JobStatusHistory');
+      const year = new Date().getFullYear();
+      const bookingNumber = `ORD-${year}-${String(Math.floor(10000 + Math.random() * 90000))}`;
+      const startOtp = String(Math.floor(1000 + Math.random() * 9000));
+      const completionOtp = String(Math.floor(100000 + Math.random() * 900000));
+
+      const meta = new Map();
+      meta.set('quoteRequestId', quote._id.toString());
+      meta.set('requestId', quote.requestId || '');
+      if (Array.isArray(quote.items) && quote.items.length > 0) {
+        meta.set('quotedItems', JSON.stringify(quote.items));
+      }
+      if (quote.adminNotes) meta.set('adminNotes', quote.adminNotes);
+
+      const scopeSummary = Array.isArray(quote.items) && quote.items.length > 0
+        ? quote.items.map((it) => `${it.qty || it.quantity || 1}x ${it.name || it.productName || it.description || 'Item'} (₹${it.price || it.unitPrice || 0})`).join(', ')
+        : (quote.notes || quote.equipmentRequirements || '');
+
+      createdJob = await Job.create({
+        bookingNumber,
+        bookingId: bookingNumber,
+        title: `${quote.serviceType || quote.serviceCategory || 'CCTV'} - Approved Quote #${quote.requestId || ''}`.trim(),
+        serviceName: quote.serviceType || quote.serviceCategory || 'Service Quotation',
+        description: scopeSummary,
+        serviceType: 'installation',
+        client: quote.customerId || null,
+        customerName: quote.fullName || 'Customer',
+        customerPhone: quote.mobile || '',
+        location: quote.address || '',
+        address: quote.address || '',
+        pincode: quote.pincode || '',
+        amount: Number(quote.finalAmount || 0),
+        price: Number(quote.finalAmount || 0),
+        paymentStatus: 'pending',
+        quoteRequestId: quote._id.toString(),
+        status: 'pending',
+        dispatchStatus: 'pending_dispatch',
+        startOtp,
+        completionOtp,
+        useNewFlow: true,
+        v2Metadata: meta,
+      });
+
+      quote.jobId = createdJob._id;
+      quote.orderId = createdJob._id;
+      quote.orderNumber = bookingNumber;
+      quote.orderId = createdJob._id;
+      quote.orderNumber = bookingNumber;
+
+      await JobStatusHistory.create({
+        jobId: createdJob._id.toString(),
+        bookingId: bookingNumber,
+        status: 'pending',
+        note: `Work Order auto-created from Admin Accepted Quote #${quote.requestId}`,
+        changedBy: req.user?.id || null,
+        role: req.user?.role || 'admin',
+        timestamp: new Date(),
+      });
+
+      const io = req.app.get('io') || global._socketIo;
+      if (io) {
+        io.to('admin_room').emit('newBooking', {
+          jobId: createdJob._id.toString(),
+          bookingNumber: createdJob.bookingNumber,
+          customerName: createdJob.customerName,
+          title: createdJob.title,
+        });
+      }
+    }
+
     await quote.save();
 
     const populated = await QuoteRequest.findById(quote._id)
@@ -1721,9 +1882,18 @@ async function acceptQuote(req, res, next) {
       return res.status(404).json({ success: false, message: 'Quote Request not found' });
     }
 
-    // Check ownership if authenticated customer
-    if (req.user && req.user.role === 'client' && quote.customerId && String(quote.customerId) !== String(req.user.id)) {
-      return res.status(403).json({ success: false, message: 'Unauthorized to accept this quotation' });
+    // Check ownership if authenticated customer (supports customerId, email, or normalized 10-digit mobile)
+    if (req.user && req.user.role === 'client') {
+      const userDoc = req.authUser || (await User.findById(req.user.id));
+      if (!isQuoteOwner(quote, req.user.id, userDoc)) {
+        return res.status(403).json({ success: false, message: 'Unauthorized to accept this quotation' });
+      }
+      if (!quote.customerId) {
+        quote.customerId = req.user.id;
+      }
+      if (!quote.email && userDoc?.email) {
+        quote.email = userDoc.email;
+      }
     }
 
     quote.status = 'quotation_accepted';
@@ -1733,12 +1903,12 @@ async function acceptQuote(req, res, next) {
 
     // Automatically convert approved quotation into an active Work Order (Job) if not yet linked
     let createdJob = null;
+    const Job = require('../../models/Job');
     if (!quote.jobId) {
-      const Job = require('../../models/Job');
       const JobStatusHistory = mongoose.model('JobStatusHistory');
       const year = new Date().getFullYear();
       const bookingNumber = `ORD-${year}-${String(Math.floor(10000 + Math.random() * 90000))}`;
-      const startOtp = String(Math.floor(1000 + Math.random() * 9000));
+      const startOtp = String(Math.floor(100000 + Math.random() * 900000));
       const completionOtp = String(Math.floor(100000 + Math.random() * 900000));
 
       const meta = new Map();
@@ -1753,6 +1923,10 @@ async function acceptQuote(req, res, next) {
         ? quote.items.map((it) => `${it.qty || 1}x ${it.name || it.description || 'Item'} (₹${it.price || it.unitPrice || 0})`).join(', ')
         : (quote.notes || quote.equipmentRequirements || '');
 
+      const customerUserId = req.user?.id || quote.customerId || null;
+      const customerEmail = req.authUser?.email || req.user?.email || quote.email || '';
+      const customerPhone = quote.mobile || req.authUser?.mobileNumber || '';
+
       createdJob = await Job.create({
         bookingNumber,
         bookingId: bookingNumber,
@@ -1760,9 +1934,11 @@ async function acceptQuote(req, res, next) {
         serviceName: quote.serviceType || 'Service Quotation',
         description: scopeSummary,
         serviceType: 'installation',
-        client: quote.customerId || req.user?.id || null,
+        client: customerUserId,
+        userId: customerUserId,
         customerName: quote.fullName || 'Customer',
-        customerPhone: quote.mobile || '',
+        customerEmail,
+        customerPhone,
         location: quote.address || '',
         address: quote.address || '',
         pincode: quote.pincode || '',
@@ -1779,6 +1955,8 @@ async function acceptQuote(req, res, next) {
       });
 
       quote.jobId = createdJob._id;
+      quote.orderId = createdJob._id;
+      quote.orderNumber = bookingNumber;
 
       await JobStatusHistory.create({
         jobId: createdJob._id.toString(),
@@ -1827,10 +2005,15 @@ async function acceptQuote(req, res, next) {
       )
     ));
 
+    const activeJob = createdJob || (quote.jobId ? await Job.findById(quote.jobId) : null);
+
     return res.json({
       success: true,
-      message: 'Quotation accepted successfully. You can now proceed to confirm booking.',
+      message: 'Quotation accepted & Work Order created successfully.',
       data: quote,
+      quote,
+      job: activeJob,
+      jobId: quote.jobId,
     });
   } catch (err) {
     next(err);
@@ -2021,8 +2204,86 @@ async function deleteQuoteRequest(req, res, next) {
   }
 }
 
+async function submitConsultationRequest(req, res, next) {
+  try {
+    const {
+      fullName,
+      mobile,
+      email = '',
+      propertyType = 'Home / Apartment',
+      consultationTopic = 'CCTV & Security',
+      preferredVisitDate,
+      preferredVisitTime = '',
+      notes = '',
+      city = 'Bangalore',
+    } = req.body || {};
+
+    if (!fullName || !String(fullName).trim()) {
+      return res.status(400).json({ success: false, message: 'Full name is required' });
+    }
+    if (!mobile || !String(mobile).trim()) {
+      return res.status(400).json({ success: false, message: 'Mobile number is required' });
+    }
+
+    const rawMobile = String(mobile).trim();
+    const mobileDigits = rawMobile.replace(/[^\d]/g, '');
+    const cleanedMobile = mobileDigits.length >= 10 ? mobileDigits.slice(-10) : '';
+    if (!/^[6-9]\d{9}$/.test(cleanedMobile) && !/^\d{10}$/.test(cleanedMobile)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number' });
+    }
+
+    const topicLower = String(consultationTopic || '').toLowerCase();
+    let canonicalCategory = 'CCTV';
+    if (topicLower.includes('network') || topicLower.includes('wi-fi') || topicLower.includes('wifi')) {
+      canonicalCategory = 'Networking';
+    } else if (topicLower.includes('amc') || topicLower.includes('maintenance')) {
+      canonicalCategory = 'AMC';
+    } else if (topicLower.includes('web') || topicLower.includes('digital') || topicLower.includes('marketing')) {
+      canonicalCategory = 'Digital Marketing';
+    } else if (topicLower.includes('other')) {
+      canonicalCategory = 'Other';
+    }
+
+    const quote = await QuoteRequest.create({
+      customerId: req.user?.id || req.user?._id || null,
+      fullName: String(fullName).trim(),
+      mobile: cleanedMobile,
+      email: String(email || '').trim().toLowerCase(),
+      serviceCategory: canonicalCategory,
+      subcategory: String(consultationTopic || 'Free Consultation').trim(),
+      source: 'Free Consultation Modal',
+      leadType: 'consultation',
+      locality: String(city || 'Bangalore').trim(),
+      address: `${String(propertyType || 'Home / Apartment').trim()}${notes ? ` — ${String(notes).trim()}` : ''}`,
+      propertyType: String(propertyType || '').trim(),
+      additionalRequirements: String(notes || '').trim(),
+      preferredVisitDate: preferredVisitDate ? new Date(preferredVisitDate) : null,
+      preferredVisitTime: String(preferredVisitTime || '').trim(),
+      status: 'quotation_requested',
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Free consultation booked successfully',
+      data: {
+        id: quote._id,
+        requestId: quote.requestId,
+        fullName: quote.fullName,
+        mobile: quote.mobile,
+        serviceCategory: quote.serviceCategory,
+        subcategory: quote.subcategory,
+        leadType: quote.leadType,
+        createdAt: quote.createdAt,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   submitQuoteRequest,
+  submitConsultationRequest,
   uploadVoiceNote,
   getCustomerQuotes,
   getQuoteDetailsForCustomer,

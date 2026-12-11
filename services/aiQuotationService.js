@@ -345,7 +345,7 @@ function getLocaleInstruction(locale) {
   return 'Respond in clear, friendly English (matching Tamil or Kannada if the user writes in those languages).';
 }
 
-async function generateAiQuotation({ message, messages = [], serviceCategory = null, customerLocale = 'en-IN' }) {
+async function generateAiQuotation({ message, messages = [], serviceCategory = null, customerLocale = 'en-IN', customerName = '', customerPhone = '', customerCity = '' }) {
   const history = Array.isArray(messages) && messages.length > 0
     ? messages.filter((m) => m && m.content)
     : message
@@ -405,6 +405,7 @@ async function generateAiQuotation({ message, messages = [], serviceCategory = n
     '2. GENERAL QUESTIONS / CONSULTATION (e.g., "En veetuku entha camera best?", "Difference between IP and HD camera?"): Return "mode": "chat", "items": [], give genuine, concise expert advice, and ask 1-2 clarifying questions (site type, indoor/outdoor, camera/device count) before quoting.',
     '3. CLEAR PROJECT / SERVICE REQUIREMENT OR QUOTE REFINEMENT (e.g., "Need 4 outdoor IP cameras with NVR and installation for my shop", or follow-ups like "Make it 6 cameras instead of 4" or "Add 1-year AMC"): Return "mode": "quotation" with complete, accurate line items grounded in TechBes live catalog.',
     serviceCategory ? `Focus Category: ${serviceCategory}` : '',
+    (customerName || customerCity) ? `Customer Details: ${[customerName ? `Name: ${customerName}` : '', customerCity ? `City/Area: ${customerCity}` : '', customerPhone ? `Phone: ${customerPhone}` : ''].filter(Boolean).join(', ')}. Address the customer warmly by name when appropriate.` : '',
     '',
     catalogSummary,
   ]

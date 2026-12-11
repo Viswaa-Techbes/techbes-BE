@@ -8,7 +8,7 @@ const { authenticate, requireRoles } = require('../../middlewares/auth');
 const router = express.Router();
 
 // Multer setup for resumes
-const uploadDir = path.join(__dirname, '../../uploads');
+const uploadDir = path.join(__dirname, '../../uploads/resumes');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
@@ -23,10 +23,10 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
   fileFilter: (req, file, cb) => {
-    const allowed = /pdf|doc|docx/;
-    const ext = path.extname(file.originalname).toLowerCase();
+    const allowed = /^\.(pdf|doc|docx)$/i;
+    const ext = path.extname(file.originalname || '').toLowerCase();
     if (allowed.test(ext)) cb(null, true);
     else cb(new Error('Only PDF, DOC, and DOCX files are allowed'));
   },
@@ -36,7 +36,7 @@ const upload = multer({
 router.post('/apply', upload.single('resume'), careerController.applyForJob);
 
 // Admin routes
-router.get('/', authenticate, requireRoles('admin'), careerController.getApplications);
-router.patch('/:id/status', authenticate, requireRoles('admin'), careerController.updateApplicationStatus);
+router.get('/', authenticate, requireRoles('admin', 'manager'), careerController.getApplications);
+router.patch('/:id/status', authenticate, requireRoles('admin', 'manager'), careerController.updateApplicationStatus);
 
 module.exports = router;
