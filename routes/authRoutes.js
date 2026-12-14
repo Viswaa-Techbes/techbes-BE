@@ -14,13 +14,23 @@ router.post(
 
 router.post(
   '/send-otp',
-  rateLimit({ windowMs: 60_000, max: 3, keyPrefix: 'send-otp' }),
+  rateLimit({
+    windowMs: 15 * 60_000,
+    max: 10,
+    keyPrefix: 'send-otp',
+    message: 'Too many OTP requests. Please wait a few minutes before trying again.',
+  }),
   authController.sendOtp
 );
 
 router.post(
   '/verify-otp',
-  rateLimit({ windowMs: 5 * 60_000, max: 8, keyPrefix: 'verify-otp' }),
+  rateLimit({
+    windowMs: 15 * 60_000,
+    max: 15,
+    keyPrefix: 'verify-otp',
+    message: 'Too many verification attempts. Please try again shortly.',
+  }),
   authController.verifyOtp
 );
 

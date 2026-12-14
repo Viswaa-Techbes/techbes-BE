@@ -26,11 +26,15 @@ function rateLimit({
   }
 
   return (req, res, next) => {
-    const rawIp =
-      req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
-      req.socket?.remoteAddress ||
+    const forwardedFor = req.headers['x-forwarded-for']?.split(',')[0]?.trim();
+    const realIp = req.headers['x-real-ip']?.trim();
+    const rawIp = (
+      forwardedFor ||
+      realIp ||
       req.ip ||
-      '127.0.0.1';
+      req.socket?.remoteAddress ||
+      '127.0.0.1'
+    ).replace(/^::ffff:/, '');
 
     const accountIdentifier = (
       req.body?.email ||

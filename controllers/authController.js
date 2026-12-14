@@ -128,11 +128,11 @@ async function sendOtp(req, res) {
       }
 
       const existingOtp = await OtpVerification.findOne({ email, purpose });
-      if (existingOtp?.lastSentAt && Date.now() - existingOtp.lastSentAt.getTime() < 60_000) {
-        return res.status(429).json({ success: false, message: 'Please wait before requesting another OTP' });
+      if (existingOtp?.lastSentAt && Date.now() - existingOtp.lastSentAt.getTime() < 30_000) {
+        return res.status(429).json({ success: false, message: 'Please wait 30 seconds before requesting another OTP.' });
       }
 
-      if ((existingOtp?.resendCount || 0) >= 5 && existingOtp.expiresAt > new Date()) {
+      if ((existingOtp?.resendCount || 0) >= 10 && existingOtp.expiresAt > new Date()) {
         return res.status(429).json({ success: false, message: 'OTP resend limit reached. Try again after 5 minutes.' });
       }
 
