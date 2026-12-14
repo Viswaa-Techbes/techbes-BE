@@ -105,66 +105,14 @@ async function sendOtp(req, res) {
     const emailInput = req.body.email;
     const mobileInput = req.body.mobileNumber;
 
-    if (mobileInput) {
-      const mobile = String(mobileInput).trim().replace(/\D/g, "");
-      const normalizedMobile = mobile.length === 12 && mobile.startsWith("91") ? mobile.slice(2) : mobile;
-      if (!/^[6-9]\d{9}$/.test(normalizedMobile)) {
-        return res.status(400).json({ success: false, message: 'Valid 10-digit Indian mobile number is required' });
-      }
-
-      const existingOtp = await OtpVerification.findOne({ email: normalizedMobile, purpose: 'login' });
-      if (existingOtp?.lastSentAt && Date.now() - existingOtp.lastSentAt.getTime() < 60_000) {
-        return res.status(429).json({ success: false, message: 'Please wait 60 seconds before requesting another OTP' });
-      }
-
-      if ((existingOtp?.resendCount || 0) >= 5 && existingOtp.expiresAt > new Date()) {
-        return res.status(429).json({ success: false, message: 'OTP limit reached. Try again after 5 minutes.' });
-      }
-
-      const otp = generateOtp();
-      const otpHash = await bcrypt.hash(otp, 12);
-      const expiresAt = new Date(Date.now() + 5 * 60_000);
-
-      await OtpVerification.findOneAndUpdate(
-        { email: normalizedMobile, purpose: 'login' },
-        {
-          otpHash,
-          otp,
-          expiresAt,
-          verifiedAt: null,
-          attempts: 0,
-          resendCount: existingOtp ? (existingOtp.resendCount || 0) + 1 : 0,
-          lastSentAt: new Date(),
-        },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      );
-
-      const { sendSMS } = require('../services/channelNotificationService');
-      const smsRes = await sendSMS({
-        to: normalizedMobile,
-        body: `Your TechBes verification code is: ${otp}. Valid for 5 minutes.`
+    if (mobileInput && !emailInput) {
+      return res.status(400).json({
+        success: false,
+        message: 'Mobile SMS OTP is disabled. Please use Email OTP or Email/Password.',
       });
+    }
 
-      if (!smsRes.success) {
-        return res.status(500).json({ success: false, message: 'Failed to send OTP to mobile. ' + (smsRes.reason || '') });
-      }
-
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`[SMS OTP] Sent OTP ${otp} to +91 ${normalizedMobile}`);
-      } else {
-        console.log(`[SMS OTP] Sent OTP [MASKED] to +91 ${normalizedMobile}`);
-      }
-
-      const isProduction = process.env.NODE_ENV === 'production';
-      const isDebugEnabled = process.env.OTP_DEBUG === 'true';
-
-      return res.json({
-        success: true,
-        message: 'OTP sent successfully to +91 ' + normalizedMobile,
-        expiresInSeconds: 60,
-        ...((!isProduction || isDebugEnabled) && smsRes.fallback ? { otp } : {})
-      });
-    } else if (emailInput) {
+    if (emailInput) {
       const email = normalizeEmail(emailInput);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ success: false, message: 'Valid email is required' });
@@ -230,7 +178,7 @@ async function sendOtp(req, res) {
         ...((!isProduction || isDebugEnabled) && emailServiceOffline ? { otp } : {})
       });
     } else {
-      return res.status(400).json({ success: false, message: 'Email or Mobile Number is required' });
+      return res.status(400).json({ success: false, message: 'Email is required' });
     }
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message || 'Unable to send OTP' });
@@ -248,98 +196,14 @@ async function verifyOtp(req, res) {
       return res.status(400).json({ success: false, message: 'Valid 6-digit OTP is required' });
     }
 
-    if (mobileInput) {
-      const mobile = String(mobileInput).trim().replace(/\D/g, "");
-      const normalizedMobile = mobile.length === 12 && mobile.startsWith("91") ? mobile.slice(2) : mobile;
-      const maskedMobile = maskMobile(normalizedMobile);
-
-      console.log(`[Auth Debug] Mobile OTP verification requested for: ${maskedMobile}`);
-
-      const record = await OtpVerification.findOne({ email: normalizedMobile, purpose: 'login' }).select('+otpHash');
-      console.log(`[Auth Debug] OTP record found: ${Boolean(record)}`);
-
-      if (!record) {
-        console.log(`[Auth Debug] Verification result: failure (record not found)`);
-        return res.status(400).json({ success: false, message: 'OTP expired. Please request a new code.' });
-      }
-
-      const isExpired = record.expiresAt <= new Date();
-      console.log(`[Auth Debug] OTP expired: ${isExpired}`);
-      if (isExpired) {
-        console.log(`[Auth Debug] Verification result: failure (expired)`);
-        return res.status(400).json({ success: false, message: 'OTP expired. Please request a new code.' });
-      }
-
-      if (record.attempts >= 5) {
-        console.log(`[Auth Debug] Verification result: failure (too many attempts)`);
-        return res.status(429).json({ success: false, message: 'Too many incorrect OTP attempts. Request a new code.' });
-      }
-
-      const ok = await bcrypt.compare(otp, record.otpHash);
-      if (!ok) {
-        record.attempts += 1;
-        await record.save();
-        console.log(`[Auth Debug] Verification result: failure (invalid OTP)`);
-        return res.status(400).json({ success: false, message: 'Invalid verification code' });
-      }
-
-      record.verifiedAt = new Date();
-      record.used = true;
-      await record.save();
-
-      let user = await User.findOne({ mobileNumber: normalizedMobile });
-      console.log(`[Auth Debug] User found: ${Boolean(user)}`);
-      
-      let isNewUser = false;
-      if (!user) {
-        const { registerUser } = require('../services/authService');
-        const emailPlaceholder = `user-${normalizedMobile}@techbes.co.in`;
-        const tempPassword = crypto.randomBytes(16).toString('hex');
-        const regResult = await registerUser({
-          name: 'Techbes Client',
-          mobileNumber: normalizedMobile,
-          email: emailPlaceholder,
-          password: tempPassword,
-          role: 'client',
-          userType: 'web_user',
-        });
-        user = await User.findById(regResult.user.id || regResult.user._id);
-        isNewUser = true;
-      }
-
-      if (['technician', 'manager'].includes(user.role) && !user.isApproved) {
-        return res.status(403).json({
-          success: false,
-          code: 'APPROVAL_REQUIRED',
-          message: 'Approval Required: Your account is pending Admin verification.',
-        });
-      }
-
-      const { signToken } = require('../utils/jwt');
-      const token = signToken(user._id, user.role);
-
-      user.isOnline = true;
-      user.sessionActive = true;
-      user.lastSeen = new Date();
-      await user.save();
-
-      try {
-        const { markAttendance } = require('./v2/attendanceControllerV2');
-        await markAttendance(user._id);
-      } catch (attErr) {
-        console.warn('[Attendance] Failed to auto-mark attendance:', attErr.message);
-      }
-
-      console.log(`[Auth Debug] Verification result: success`);
-
-      return res.json({
-        success: true,
-        message: isNewUser ? 'User registered and authenticated' : 'Authentication successful',
-        token,
-        user: user.toSafeObject(),
-        data: { token, user: user.toSafeObject() }
+    if (mobileInput && !emailInput) {
+      return res.status(400).json({
+        success: false,
+        message: 'Mobile SMS OTP is disabled. Please use Email OTP.',
       });
-    } else if (emailInput) {
+    }
+
+    if (emailInput) {
       const email = normalizeEmail(emailInput);
       const maskedEmail = maskEmail(email);
 
@@ -452,7 +316,7 @@ async function verifyOtp(req, res) {
         });
       }
     } else {
-      return res.status(400).json({ success: false, message: 'Email or Mobile Number is required' });
+      return res.status(400).json({ success: false, message: 'Email is required' });
     }
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message || 'Unable to verify OTP' });
