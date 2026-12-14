@@ -27,8 +27,13 @@ const upload = multer({
   fileFilter: (req, file, cb) => {
     const allowed = /^\.(pdf|doc|docx)$/i;
     const ext = path.extname(file.originalname || '').toLowerCase();
-    if (allowed.test(ext)) cb(null, true);
-    else cb(new Error('Only PDF, DOC, and DOCX files are allowed'));
+    if (allowed.test(ext)) {
+      cb(null, true);
+    } else {
+      const err = new Error('Only PDF, DOC, and DOCX files are allowed');
+      err.statusCode = 400;
+      cb(err);
+    }
   },
 });
 

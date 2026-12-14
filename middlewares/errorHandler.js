@@ -36,6 +36,28 @@ function errorHandler(err, req, res, next) {
     });
   }
 
+  // Multer upload errors (file size, unexpected field, etc.)
+  if (err.name === 'MulterError') {
+    const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(isTooLarge ? 413 : 400).json({
+      success: false,
+      message: isTooLarge
+        ? 'Uploaded file exceeds the maximum allowed size limit.'
+        : err.message || 'Invalid file upload request.',
+    });
+  }
+
+  // Multer fileFilter / MIME validation errors
+  if (
+    typeof err.message === 'string' &&
+    /only .* files? (?:are )?allowed|invalid file type|unsupported file/i.test(err.message)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: err.message,
+    });
+  }
+
   // Log full error internally on server
   console.error('[Unhandled Error]', {
     method: req.method,
