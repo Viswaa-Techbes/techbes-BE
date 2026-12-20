@@ -213,7 +213,7 @@ async function runSecurityTests() {
     // ----------------------------------------------------
     console.log('\n--- 6. Audit Logging & Sensitive Data Redaction ---');
     const dirtyData = {
-      email: 'admin@techbes.co.in',
+      email: 'lohith@techbes.co.in',
       password: 'SuperSecretPassword!123',
       token: 'jwt.token.secret',
       otp: '123456',

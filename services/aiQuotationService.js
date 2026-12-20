@@ -213,9 +213,13 @@ async function resolveAiProviderConfig(override = null) {
 
 async function callGemini({ apiKey, model, systemPrompt, historyMessages }) {
   const primaryModel = model || DEFAULT_MODELS.gemini;
-  const fallbackChain = [primaryModel, 'gemini-3.8-flash', 'gemini-2.5-flash'].filter(
-    (m, idx, arr) => m && arr.indexOf(m) === idx
-  );
+  const fallbackChain = [
+    primaryModel,
+    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash',
+  ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
   const contents = historyMessages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -224,35 +228,50 @@ async function callGemini({ apiKey, model, systemPrompt, historyMessages }) {
 
   let lastErr = null;
   for (const modelId of fallbackChain) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    const isLastModel = modelId === fallbackChain[fallbackChain.length - 1];
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents,
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
 
-    if ((resp.status === 404 || resp.status === 503 || resp.status === 429) && modelId !== fallbackChain[fallbackChain.length - 1]) {
-      console.warn(`[aiQuotationService] Gemini model ${modelId} returned HTTP ${resp.status}, retrying next fallback...`);
-      continue;
+      if ((resp.status === 400 || resp.status === 404 || resp.status === 503 || resp.status === 429) && !isLastModel) {
+        console.warn(`[aiQuotationService] Gemini model ${modelId} returned HTTP ${resp.status}, retrying next fallback...`);
+        continue;
+      }
+
+      if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        lastErr = new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+        throw lastErr;
+      }
+
+      const data = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new Error('Empty Gemini response');
+      try {
+        return JSON.parse(stripJsonFences(text));
+      } catch (parseErr) {
+        throw new Error(`Invalid JSON from Gemini (${modelId}): ${parseErr.message}`);
+      }
+    } catch (err) {
+      lastErr = err;
+      if (!isLastModel && (err.name === 'TimeoutError' || err.name === 'AbortError' || err.code === 'ECONNRESET')) {
+        console.warn(`[aiQuotationService] Gemini model ${modelId} failed (${err.message}), retrying next fallback...`);
+        continue;
+      }
+      throw err;
     }
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      lastErr = new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 200)}`);
-      throw lastErr;
-    }
-
-    const data = await resp.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) throw new Error('Empty Gemini response');
-    return JSON.parse(stripJsonFences(text));
   }
 
   throw lastErr || new Error('Gemini API request failed');
@@ -281,6 +300,7 @@ async function callOpenAiCompatible({ endpoint, apiKey, model, extraHeaders = {}
       Authorization: `Bearer ${apiKey}`,
       ...extraHeaders,
     },
+    signal: AbortSignal.timeout(25000),
     body: JSON.stringify(body),
   });
 

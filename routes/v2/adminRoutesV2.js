@@ -9,6 +9,7 @@ const quoteControllerV2 = require('../../controllers/v2/quoteControllerV2');
 const inventoryControllerV2 = require('../../controllers/v2/inventoryControllerV2');
 const kycControllerV2 = require('../../controllers/v2/kycControllerV2');
 const visitorLogControllerV2 = require('../../controllers/v2/visitorLogControllerV2');
+const systemMonitorControllerV2 = require('../../controllers/v2/systemMonitorControllerV2');
 
 const router = express.Router();
 
@@ -338,5 +339,9 @@ router.get('/kyc/unregistered-approved', adminControllerV2.getUnregisteredApprov
 
 // Main Website Visitor & Location Analytics
 router.get('/analytics/main', visitorLogControllerV2.getMainAnalytics);
+
+// System Health, Storage & PM2 Monitoring
+router.get('/system-monitor', systemMonitorControllerV2.getSystemMonitor);
+router.post('/system-monitor/restart', systemMonitorControllerV2.restartService);
 
 module.exports = router;

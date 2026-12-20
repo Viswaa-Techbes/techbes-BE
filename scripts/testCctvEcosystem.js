@@ -239,7 +239,7 @@ async function runTests() {
   const adminUser = await User.findOne({ role: 'admin' });
   const adminContext = {
     id: adminUser ? adminUser._id.toString() : new mongoose.Types.ObjectId().toString(),
-    email: adminUser ? adminUser.email : 'admin@techbes.co.in',
+    email: adminUser ? adminUser.email : 'lohith@techbes.co.in',
     role: 'admin',
   };
 

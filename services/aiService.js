@@ -433,35 +433,58 @@ Append suitable tokens to your response when appropriate:
       });
     }
 
-    // 8. Call Gemini with sanitized history
-    try {
-      const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-      const model = genAI.getGenerativeModel({
-        model: "gemini-1.5-flash",
-        systemInstruction: systemPrompt
-      });
+    // 8. Call Gemini with sanitized history and model fallback chain
+    const geminiModels = [
+      process.env.GEMINI_MODEL,
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-1.5-flash',
+    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-      const chatHistory = sanitizeGeminiHistory(messages);
-      const chat = model.startChat({ history: chatHistory });
-      const result = await chat.sendMessage(userMessage);
-      const response = await result.response;
-      let replyText = response.text();
+    const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+    const chatHistory = sanitizeGeminiHistory(messages);
+    let lastGeminiError = null;
 
-      // Apply duplicate protection
-      replyText = ensureNonRepetitiveResponse(replyText, state.lastAssistantMessage, state);
+    for (const modelName of geminiModels) {
+      try {
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          systemInstruction: systemPrompt
+        });
 
-      return res.json({
-        success: true,
-        data: { reply: replyText }
-      });
-    } catch (geminiError) {
-      console.warn("Gemini SDK call failed, falling back to dialogue engine:", geminiError.message);
-      const fallbackReply = await executeLocalSearchFallback(messages);
-      return res.json({
-        success: true,
-        data: { reply: fallbackReply }
-      });
+        const chat = model.startChat({ history: chatHistory });
+        const result = await Promise.race([
+          chat.sendMessage(userMessage),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Gemini timeout after 20s (${modelName})`)), 20000)
+          ),
+        ]);
+        const response = await result.response;
+        let replyText = response.text();
+
+        if (!replyText || !replyText.trim()) {
+          throw new Error(`Empty response from Gemini model ${modelName}`);
+        }
+
+        // Apply duplicate protection
+        replyText = ensureNonRepetitiveResponse(replyText, state.lastAssistantMessage, state);
+
+        return res.json({
+          success: true,
+          data: { reply: replyText, model: modelName }
+        });
+      } catch (geminiError) {
+        lastGeminiError = geminiError;
+        console.warn(`Gemini SDK call failed for ${modelName}, trying next fallback:`, geminiError.message);
+      }
     }
+
+    console.warn("All Gemini models failed, falling back to dialogue engine:", lastGeminiError?.message);
+    const fallbackReply = await executeLocalSearchFallback(messages);
+    return res.json({
+      success: true,
+      data: { reply: fallbackReply }
+    });
 
   } catch (error) {
     console.error("AI Service Error:", error);
