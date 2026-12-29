@@ -3,6 +3,7 @@ const TripLog = require('../../models/TripLog');
 const Expense = require('../../models/Expense');
 const SystemSetting = require('../../models/SystemSetting');
 const Job = require('../../models/Job');
+const User = require('../../models/User');
 const { isTechnicianOnJob } = require('../../utils/jobTeamHelper');
 
 function parseLoc(loc) {
@@ -64,6 +65,17 @@ async function listTrips(req, res, next) {
 
 async function startTrip(req, res, next) {
   try {
+    if (req.user.role !== 'admin') {
+      const emp = await User.findById(req.user.id).select('travelAllowanceEnabled').lean();
+      if (!emp || !emp.travelAllowanceEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'TRAVEL_ALLOWANCE_DISABLED',
+          message: 'Travel allowance submission is disabled for your account. Please contact Admin.',
+        });
+      }
+    }
+
     const { jobId, workOrderId, taskId, fromLocation, toLocation, startKm, startMeterPhotoUrl, startLocation } = req.body;
     const resolvedJobId = (jobId || workOrderId || taskId || '').toString().trim();
 
@@ -132,6 +144,17 @@ async function startTrip(req, res, next) {
 
 async function endTrip(req, res, next) {
   try {
+    if (req.user.role !== 'admin') {
+      const emp = await User.findById(req.user.id).select('travelAllowanceEnabled').lean();
+      if (!emp || !emp.travelAllowanceEnabled) {
+        return res.status(403).json({
+          success: false,
+          code: 'TRAVEL_ALLOWANCE_DISABLED',
+          message: 'Travel allowance submission is disabled for your account. Please contact Admin.',
+        });
+      }
+    }
+
     const { id } = req.params;
     const { endKm, endMeterPhotoUrl, endLocation, toLocation, jobId } = req.body;
 

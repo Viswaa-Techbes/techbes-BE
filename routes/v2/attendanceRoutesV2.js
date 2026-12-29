@@ -26,6 +26,9 @@ router.get('/today', authenticate, requireRoles('admin'), attendanceControllerV2
 router.get('/range', authenticate, requireRoles('admin'), attendanceControllerV2.getAttendanceRange);
 router.get('/month', authenticate, requireRoles('admin'), attendanceControllerV2.getMonthlyAttendance);
 router.get('/monthly', authenticate, requireRoles('admin'), attendanceControllerV2.getMonthlyMatrix);
+router.get('/weekly-search', authenticate, requireRoles('admin'), attendanceControllerV2.getAttendanceWeeklySearch);
+router.get('/employee/:userId/overview', authenticate, requireRoles('admin'), attendanceControllerV2.getEmployeeOverview);
+router.get('/export', authenticate, requireRoles('admin'), attendanceControllerV2.exportMonthlyAttendanceWorkbook);
 router.patch('/:id', authenticate, requireRoles('admin'), attendanceControllerV2.updateAttendanceRecord);
 
 // Legacy/Compatibility: GET base returns today's attendance for admin

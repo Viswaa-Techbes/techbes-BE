@@ -13,6 +13,11 @@ const systemSettingSchema = new mongoose.Schema(
       default: 5,
       min: 0,
     },
+    lunchAllowanceCap: {
+      type: Number,
+      default: 100,
+      min: 0,
+    },
     aiProvider: {
       type: String,
       enum: ['gemini', 'groq', 'openrouter', 'openai'],
@@ -43,6 +48,14 @@ systemSettingSchema.statics.getTravelRatePerKm = async function getTravelRatePer
     return doc.travelRatePerKm;
   }
   return 5;
+};
+
+systemSettingSchema.statics.getLunchAllowanceCap = async function getLunchAllowanceCap() {
+  const doc = await this.findOne({ key: 'global' }).lean();
+  if (doc && typeof doc.lunchAllowanceCap === 'number' && !Number.isNaN(doc.lunchAllowanceCap)) {
+    return doc.lunchAllowanceCap;
+  }
+  return 100;
 };
 
 systemSettingSchema.statics.getAiConfig = async function getAiConfig() {

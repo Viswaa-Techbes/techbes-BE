@@ -4,6 +4,7 @@ const cctvControllerV2 = require('../../controllers/v2/cctvControllerV2');
 const materialControllerV2 = require('../../controllers/v2/materialControllerV2');
 const technicianControllerV2 = require('../../controllers/v2/technicianControllerV2');
 const attendanceControllerV2 = require('../../controllers/v2/attendanceControllerV2');
+const allowanceControllerV2 = require('../../controllers/v2/allowanceControllerV2');
 const { authenticate, requireRoles } = require('../../middlewares/auth');
 const quoteControllerV2 = require('../../controllers/v2/quoteControllerV2');
 const inventoryControllerV2 = require('../../controllers/v2/inventoryControllerV2');
@@ -229,6 +230,19 @@ router.post('/settings/test-ai', adminControllerV2.testAiSettings);
 router.get('/reviews', adminControllerV2.getReviews);
 router.get('/attendance', attendanceControllerV2.getTodayAttendance);
 router.get('/attendance/monthly', attendanceControllerV2.getMonthlyMatrix);
+router.get('/attendance/weekly-search', attendanceControllerV2.getAttendanceWeeklySearch);
+router.get('/attendance/employee/:userId/overview', attendanceControllerV2.getEmployeeOverview);
+router.get('/attendance/export', attendanceControllerV2.exportMonthlyAttendanceWorkbook);
+
+// Daily & Travel Allowances (Admin)
+router.get('/allowances/employees', allowanceControllerV2.listEmployeesForAllowances);
+router.patch('/allowances/employees/:id/toggle', allowanceControllerV2.toggleEmployeeTravelAllowance);
+router.get('/allowances/register', allowanceControllerV2.getAdminAllowanceRegister);
+router.put('/allowances/entry', allowanceControllerV2.upsertAdminAllowanceEntry);
+router.patch('/allowances/entry/:id/status', allowanceControllerV2.updateAllowanceEntryStatus);
+router.get('/allowances/export', allowanceControllerV2.exportAllowanceWorkbook);
+router.get('/allowances/config', allowanceControllerV2.getAllowanceConfigAdmin);
+router.patch('/allowances/config', allowanceControllerV2.updateAllowanceConfigAdmin);
 router.get('/addresses', adminControllerV2.getAddresses);
 
 // ─── Dynamic Category & Subcategory Management ────────────────────────────────

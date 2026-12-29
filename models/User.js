@@ -180,6 +180,10 @@ const userSchema = new mongoose.Schema(
       enum: ['Active', 'Inactive'],
       default: 'Active',
     },
+    travelAllowanceEnabled: {
+      type: Boolean,
+      default: false,
+    },
     profilePhoto: {
       type: String,
       default: '',
@@ -488,6 +492,7 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     skills: this.skills,
     joiningDate: this.joiningDate,
     employeeStatus: this.employeeStatus,
+    travelAllowanceEnabled: Boolean(this.travelAllowanceEnabled),
     rating: this.rating,
     completedJobs: this.completedJobs,
     totalEarnings: this.totalEarnings,

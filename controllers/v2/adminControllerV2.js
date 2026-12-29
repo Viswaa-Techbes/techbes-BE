@@ -2290,6 +2290,7 @@ async function getSettings(req, res, next) {
     const SystemSetting = mongoose.models.SystemSetting || require('../../models/SystemSetting');
     const doc = await SystemSetting.findOne({ key: 'global' }).lean();
     const travelRatePerKm = (doc && typeof doc.travelRatePerKm === 'number') ? doc.travelRatePerKm : 5;
+    const lunchAllowanceCap = (doc && typeof doc.lunchAllowanceCap === 'number') ? doc.lunchAllowanceCap : 100;
     const rawKey = doc?.aiApiKey || '';
     const hasAiApiKey = Boolean(rawKey);
     const aiApiKeyMasked = rawKey
@@ -2299,6 +2300,7 @@ async function getSettings(req, res, next) {
       success: true,
       data: {
         travelRatePerKm,
+        lunchAllowanceCap,
         aiProvider: doc?.aiProvider || 'gemini',
         aiModel: doc?.aiModel || '',
         hasAiApiKey,
@@ -2321,6 +2323,14 @@ async function updateSettings(req, res, next) {
         return res.status(400).json({ success: false, message: 'travelRatePerKm must be between 0 and 500' });
       }
       updates.travelRatePerKm = rate;
+    }
+
+    if (req.body?.lunchAllowanceCap !== undefined) {
+      const cap = Number(req.body.lunchAllowanceCap);
+      if (Number.isNaN(cap) || cap < 0 || cap > 5000) {
+        return res.status(400).json({ success: false, message: 'lunchAllowanceCap must be between 0 and 5000' });
+      }
+      updates.lunchAllowanceCap = cap;
     }
 
     if (req.body?.aiProvider !== undefined) {
